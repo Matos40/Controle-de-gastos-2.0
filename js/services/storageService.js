@@ -186,7 +186,7 @@
         }
         for (const item of m.cardExpenses) {
           if (!item || typeof item.title !== 'string' || !Number.isFinite(item.installmentValue) ||
-              item.installmentValue < 0 || (item.isInstallment &&
+              (item.installmentValue === 0 || item.installmentValue < -10000000 || item.installmentValue > 10000000 || (item.installmentValue < 0 && (item.isInstallment || item.installments !== 1 || item.currentInstallment !== 1)) || (item.totalAmount !== undefined && (typeof item.totalAmount !== 'number' || !Number.isFinite(item.totalAmount) || item.totalAmount === 0 || Math.sign(item.totalAmount) !== Math.sign(item.installmentValue)))) || (item.isInstallment &&
               (!Number.isInteger(item.installments) || item.installments < 2 ||
                !Number.isInteger(item.currentInstallment) || item.currentInstallment < 1 ||
                item.currentInstallment > item.installments)))
