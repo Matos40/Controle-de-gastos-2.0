@@ -6,30 +6,23 @@ const status=document.querySelector('#status');
 try {
   const response=await fetch('./config.json',{cache:'no-store',redirect:'error'});
   if(!response.ok)throw Error();
-  const {origin,endpoint,firebase}=await response.json();
-  const url=new URL(endpoint);
-  if(origin!==location.origin||location.protocol!=='https:'||url.protocol!=='https:'||
-    url.username||url.password||url.search||url.hash||url.pathname!=='/api/workspaceInvoiceMonitorAdmin'||
+  const {origin,firebase}=await response.json();
+  if(origin!==location.origin||location.protocol!=='https:'||
     firebase?.projectId!=='raytech-cg-producao'||firebase.authDomain!=='raytech-cg-producao.firebaseapp.com')
     throw Error();
   const auth=initializeAuth(initializeApp(firebase),{persistence:inMemoryPersistence,
     popupRedirectResolver:browserPopupRedirectResolver});
-  status.textContent='Pronto para uma consulta.';
+  status.textContent='Pronto para entrar com Google.';
   button.disabled=false;
   button.addEventListener('click',async()=>{
     button.disabled=true;
-    status.textContent='Aguardando autenticação e resposta.';
+    status.textContent='Aguardando autenticação.';
     try {
-      const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
-      const result=await fetch(url,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',
-        headers:{'Content-Type':'application/json',Authorization:'Bearer '+await user.getIdToken()},
-        body:JSON.stringify({period:new Date().toISOString().slice(0,7),uids:[]})});
-      if(!result.ok){status.textContent='Consulta recusada (HTTP '+result.status+').';return;}
-      const data=await result.json();
-      status.textContent=data.state==='absent'?'HTTP 200 · Sem registros para o período.':
-        'HTTP 200 · Resposta recebida. Confira a cobertura antes de interpretar o resumo.';
+      await signInWithPopup(auth,new GoogleAuthProvider());
+      await signOut(auth);
+      status.textContent='Login confirmado e sessão encerrada. Consulta desativada.';
     } catch {
-      status.textContent='A consulta não foi confirmada. Nenhuma nova tentativa será enviada nesta página.';
+      status.textContent='Não foi possível confirmar o login. Recarregue a página para tentar novamente.';
     } finally {
       await signOut(auth).catch(()=>{});
     }
