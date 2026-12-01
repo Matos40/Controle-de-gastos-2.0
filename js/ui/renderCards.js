@@ -23,7 +23,7 @@
         filtered.sort((a, b) => Number(Boolean(a.paid)) - Number(Boolean(b.paid)));
       }
 
-      cardCountSummary.textContent = `${cardExpenses.length} ${cardExpenses.length === 1 ? 'compra registrada' : 'compras registradas'}${activeCardFilter !== 'all' || searchQuery ? ` (${filtered.length} exibidas)` : ''}`;
+      cardCountSummary.textContent = `${cardExpenses.length} ${cardExpenses.length === 1 ? 'lançamento registrado' : 'lançamentos registrados'}${activeCardFilter !== 'all' || searchQuery ? ` (${filtered.length} exibidas)` : ''}`;
 
       const totalFiltered = filtered.reduce((acc, curr) => acc + (Number(curr.installmentValue) || 0), 0);
       const headerLabel = document.getElementById('cardMonthlyHeaderLabel');
@@ -58,13 +58,16 @@
         }
 
         const isParcelado = Boolean(item.isInstallment);
+        const isCredit = Number(item.installmentValue) < 0;
         const currentInst = item.currentInstallment || 1;
         const totalInst = item.installments || 1;
         const isPaid = Boolean(item.paid);
         const catKey = item.category && CATEGORIES[item.category] ? item.category : inferCategoryFromTitle(item.title);
         const catInfo = CATEGORIES[catKey];
 
-        const badgeHtml = isParcelado
+        const badgeHtml = isCredit
+          ? `<span class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-500/30 whitespace-nowrap">Crédito / Estorno</span>`
+          : isParcelado
           ? `<span class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-500/30 whitespace-nowrap">
                <i class="fa-solid fa-repeat text-[9px]"></i> Parcela ${currentInst}/${totalInst}
              </span>`
@@ -72,7 +75,9 @@
                <i class="fa-solid fa-bolt text-[9px]"></i> À vista
              </span>`;
 
-        const badgeDesktopHtml = isParcelado
+        const badgeDesktopHtml = isCredit
+          ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-500/30">Crédito / Estorno</span>`
+          : isParcelado
           ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-500/30">
                <i class="fa-solid fa-repeat text-[10px]"></i> Parcela ${currentInst} de ${totalInst} (Fixo)
              </span>`
@@ -90,7 +95,7 @@
           ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'
           : 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
 
-        const valueTextColor = isParcelado ? 'text-indigo-300' : 'text-amber-300';
+        const valueTextColor = isCredit ? 'text-emerald-300' : isParcelado ? 'text-indigo-300' : 'text-amber-300';
         const editHoverColor = isParcelado ? 'hover:text-indigo-400' : 'hover:text-amber-400';
 
         return `
@@ -224,13 +229,13 @@
       const installmentValue = parseCurrencyInput(document.getElementById('editCardInstallmentValue').value);
       const dateVal = document.getElementById('editCardDate').value || `${appDb.selectedMonth}-10`;
       const category = document.getElementById('editCardCategory').value || 'compras';
+      const item = currentData.cardExpenses.find(e => e.id === id);
 
-      if (!title || installmentValue <= 0) {
+      if (!title || !Number.isFinite(installmentValue) || installmentValue === 0 || (installmentValue < 0 && item?.isInstallment)) {
         showToast('Preencha um título e valor válidos!', 'error');
         return;
       }
 
-      const item = currentData.cardExpenses.find(e => e.id === id);
       if (item) {
         item.title = title;
         item.installmentValue = installmentValue;
