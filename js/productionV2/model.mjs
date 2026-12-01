@@ -8,7 +8,7 @@ const date=x=>typeof x==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9
 const validCalendar=x=>date(x)&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
 const money=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=10000000&&Math.abs(x*100-Math.round(x*100))<0.0001;
 // A credit is a signed one-time card entry; other financial fields remain non-negative.
-const cardMoney=x=>typeof x==='number'&&Number.isFinite(x)&&x>=-10000000&&x<=10000000&&x!==0&&Math.abs(x*100-Math.round(x*100))<0.0001;
+const cardMoney=x=>typeof x==='number'&&Number.isFinite(x)&&x>=-10000000&&x<=10000000&&Math.abs(x*100-Math.round(x*100))<0.0001;
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,512}$/.test(x);
 const name=x=>typeof x==='string'&&x.length<=512&&x.trim().length>0&&!/[\x00-\x1f<>]/.test(x);
 const cat=x=>['moradia','alimentacao','transporte','compras','lazer','saude','investimentos','outros'].includes(x);
