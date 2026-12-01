@@ -3,14 +3,14 @@ import {trialService,trialWindow} from './trial-quota.mjs';
 const region='projects/raytech-3d/locations/us-central1';
 const resource=region+'/services/'+trialService;
 const role='projects/raytech-3d/roles/raytechMonitorTrialDelete';
-const janitor='raytech-monitor-prod-trial-stop@raytech-3d.iam.gserviceaccount.com';
+const janitor='raytech-mon-prod-trial-stop@raytech-3d.iam.gserviceaccount.com';
 const uid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export function shutdownPlan({window,service,expectedUid,now=Date.now()}) {
   window=trialWindow(window.id,window.startsAt,window.expiresAt);
-  const deadline=new Date(window.end);
-  deadline.setUTCSeconds(0,0);
-  if(deadline.getTime()<=now||deadline.getTime()-now>20*60*1000||
+  // Cron has minute precision. The application closes admissions at window.end.
+  const deadline=new Date(Math.ceil(window.end/60_000)*60_000);
+  if(window.end<=now||window.end-now>20*60*1000||
     service?.name!==resource||service?.uid!==expectedUid||!uid.test(expectedUid??'')||
     service?.labels?.['raytech-monitor-trial']!==window.id||typeof service?.etag!=='string'||!service.etag)
     throw Error('INVALID_TRIAL_SHUTDOWN_TARGET');

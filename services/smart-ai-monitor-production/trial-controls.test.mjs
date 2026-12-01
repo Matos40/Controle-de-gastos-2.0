@@ -124,9 +124,19 @@ test('runtime identity and shutdown target exclude all other deployments',async(
   assert.equal(new URL(plan.job.httpTarget.uri).pathname,'/v2/'+name);
   assert.equal(new URL(plan.immediateStop.uri).searchParams.get('etag'),service.etag);
   assert.equal(plan.job.httpTarget.httpMethod,'DELETE');
+  const janitor='raytech-mon-prod-trial-stop@raytech-3d.iam.gserviceaccount.com';
+  assert.equal(plan.job.httpTarget.oauthToken.serviceAccountEmail,janitor);
+  assert.deepEqual(plan.binding.members,['serviceAccount:'+janitor]);
+  assert.ok(plan.binding.condition.expression.includes('resource.name == "'+name+'"'));
   assert.deepEqual(plan.rolePermissions,['run.services.delete']);
   assert.throws(()=>shutdownPlan({window,service,expectedUid:uid,now:window.end}),/INVALID_TRIAL_SHUTDOWN_TARGET/);
   for(const wrong of [{...service,name:name.replace(trialService,'raytech-smart-ai-hml-invoice')},
-    {...service,uid:'replacement'},{...service,labels:{}}])
+    {...service,uid:'replacement'},{...service,labels:{}},{...service,etag:''}])
     assert.throws(()=>shutdownPlan({window,service:wrong,expectedUid:uid,now}),/INVALID_TRIAL_SHUTDOWN_TARGET/);
+  const partialMinute=trialWindow(id,'2026-12-01T12:00:01.000Z','2026-12-01T12:20:01.000Z');
+  const rounded=shutdownPlan({window:partialMinute,service,expectedUid:uid,now:partialMinute.start});
+  assert.equal(rounded.appCutoffUtc,'2026-12-01T12:20:01.000Z');
+  assert.equal(rounded.firstDeleteUtc,'2026-12-01T12:21:00.000Z');
+  assert.equal(rounded.job.schedule,'21 12 1 12 *');
+  assert.throws(()=>shutdownPlan({window:partialMinute,service,expectedUid:uid,now:partialMinute.end}),/INVALID_TRIAL_SHUTDOWN_TARGET/);
 });
