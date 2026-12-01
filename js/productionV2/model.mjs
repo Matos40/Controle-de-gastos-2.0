@@ -7,6 +7,8 @@ const ym=x=>typeof x==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(x);
 const date=x=>typeof x==='string'&&/^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(x);
 const validCalendar=x=>date(x)&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
 const money=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=10000000&&Math.abs(x*100-Math.round(x*100))<0.0001;
+// A credit is a signed one-time card entry; other financial fields remain non-negative.
+const cardMoney=x=>typeof x==='number'&&Number.isFinite(x)&&x>=-10000000&&x<=10000000&&x!==0&&Math.abs(x*100-Math.round(x*100))<0.0001;
 const id=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,512}$/.test(x);
 const name=x=>typeof x==='string'&&x.length<=512&&x.trim().length>0&&!/[\x00-\x1f<>]/.test(x);
 const cat=x=>['moradia','alimentacao','transporte','compras','lazer','saude','investimentos','outros'].includes(x);
@@ -47,13 +49,13 @@ export function inspectPayload(payload){
       if(Object.keys(x).some(key=>!required.includes(key)&&key!=='installmentOriginId'))bad('CARD_UNKNOWN_FIELDS');
      }
      if(!name(x.title))bad('TEXT_FORMAT');if(!cat(x.category))bad('CATEGORY');if(typeof x.paid!=='boolean'||typeof x.isInstallment!=='boolean'){bad('CARD_STATE');if(typeof x.paid!=='boolean')bad('CARD_PAID_TYPE');if(typeof x.isInstallment!=='boolean')bad('CARD_INSTALLMENT_TYPE');}
-     if(!money(x.installmentValue)||!money(x.totalAmount))bad('ENTRY_MONEY');
+     if(!cardMoney(x.installmentValue)||!cardMoney(x.totalAmount)||x.installmentValue<0&&(x.isInstallment||x.installments!==1||x.currentInstallment!==1)||x.totalAmount<0&&x.installmentValue>0||x.totalAmount>0&&x.installmentValue<0)bad('ENTRY_MONEY');
      if(!Number.isInteger(x.installments)||!Number.isInteger(x.currentInstallment)||x.installments<1||x.installments>LEGACY_LIMITS.installments||x.currentInstallment<1||x.currentInstallment>x.installments||(!x.isInstallment&&(x.installments!==1||x.currentInstallment!==1))||(x.isInstallment&&x.installments<2))bad('INSTALLMENT_NUMBER');
      if(x.isInstallment){
       if(!id(x.installmentOriginId))bad('INSTALLMENT_ORIGIN');
       else{const key=x.installmentOriginId+':'+x.currentInstallment;if(origins.has(key))bad('DUPLICATE_INSTALLMENT');origins.add(key);}
      }else if(Object.hasOwn(x,'installmentOriginId')&&x.installmentOriginId!==null&&!id(x.installmentOriginId))bad('INSTALLMENT_ORIGIN');
-     if(money(x.installmentValue)&&money(x.totalAmount)&&Number.isInteger(x.installments)&&Math.abs(x.totalAmount-x.installmentValue*x.installments)>0.011){
+     if(cardMoney(x.installmentValue)&&cardMoney(x.totalAmount)&&Number.isInteger(x.installments)&&Math.abs(x.totalAmount-x.installmentValue*x.installments)>0.011){
       // Historical generic Excel importer stored totalAmount equal to installmentValue.
       // Keep the exact values; never derive or correct monetary fields.
       if(x.isInstallment===true&&x.installments>=2&&eqMoney(x.totalAmount,x.installmentValue))warn('LEGACY_CARD_TOTAL');else bad('CARD_TOTAL');
