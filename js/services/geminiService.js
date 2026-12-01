@@ -390,10 +390,7 @@ Formato exato de cada item:
       const currentInst = isCredit ? 1 : (Number(item.currentInstallment) || 1);
       const totalInst = isInst ? (Number(item.installments) || 2) : 1;
       const parseAmount = value => {
-        if (typeof value === "number") return Number.isFinite(value) ? value : 0;
-        const v = String(value ?? "").replace(/R\$|\s/g, "");
-        const normalized = v.includes(",") ? v.replace(/\./g, "").replace(",", ".") : v;
-        const n = Number(normalized);
+        const n = parseInvoiceSignedValue(value);
         return Number.isFinite(n) ? n : 0;
       };
       const instVal = parseAmount(rawInstVal);
