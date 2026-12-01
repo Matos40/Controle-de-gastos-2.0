@@ -127,7 +127,8 @@ test('runtime identity and shutdown target exclude all other deployments',async(
   const janitor='raytech-mon-prod-trial-stop@raytech-3d.iam.gserviceaccount.com';
   assert.equal(plan.job.httpTarget.oauthToken.serviceAccountEmail,janitor);
   assert.deepEqual(plan.binding.members,['serviceAccount:'+janitor]);
-  assert.ok(plan.binding.condition.expression.includes('resource.name == "'+name+'"'));
+  assert.equal(plan.policyResource,name);
+  assert.equal(plan.binding.condition.expression,'request.time < timestamp("2026-12-01T12:22:00.000Z")');
   assert.deepEqual(plan.rolePermissions,['run.services.delete']);
   assert.throws(()=>shutdownPlan({window,service,expectedUid:uid,now:window.end}),/INVALID_TRIAL_SHUTDOWN_TARGET/);
   for(const wrong of [{...service,name:name.replace(trialService,'raytech-smart-ai-hml-invoice')},

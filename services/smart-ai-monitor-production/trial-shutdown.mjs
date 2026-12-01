@@ -23,9 +23,11 @@ export function shutdownPlan({window,service,expectedUid,now=Date.now()}) {
     appCutoffUtc:window.expiresAt,
     firstDeleteUtc:deadline.toISOString(),
     rolePermissions:['run.services.delete'],
+    policyResource:resource,
     binding:{role,members:['serviceAccount:'+janitor],condition:{
       title:'MonitorProductionTrialDeletion',
-      expression:'resource.name == "'+resource+'" && request.time < timestamp("'+closeTime+'")',
+      // Resource scope comes from this service's policy, not a CEL resource attribute.
+      expression:'request.time < timestamp("'+closeTime+'")',
     }},
     job:{
       name:region+'/jobs/monitor-prod-'+window.id,
