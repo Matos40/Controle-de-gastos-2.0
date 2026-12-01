@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Readable} from 'node:stream';
-import {authProject,officialOrigin,endpoint,metricTarget,createHandler,createProductionReader,readOperator} from './admin-read.mjs';
+import {authProject,officialOrigin,endpoint,metricTarget,createHandler,createProductionReader,readOperator,trialBrowserOrigin} from './admin-read.mjs';
 
 const period='2026-11';
 const claims={aud:authProject,iss:'https://securetoken.google.com/'+authProject,sub:'actor',uid:'actor',email_verified:true,
@@ -30,6 +30,21 @@ test('denies disabled, unrelated routes, origins and unauthenticated requests wi
   assert.equal(response.headers['Access-Control-Allow-Origin'],officialOrigin);
   assert.equal((await call(handler,{method:'OPTIONS',hdr:{origin:officialOrigin,'access-control-request-method':'POST',
     'access-control-request-headers':'x-raytech-role'}})).status,403);
+});
+
+test('temporary browser origin replaces the default and still requires authentication',async()=>{
+  const origin=trialBrowserOrigin('https://monitor-test.example');
+  assert.equal(trialBrowserOrigin(),officialOrigin);
+  for(const invalid of ['*','http://monitor-test.example',origin+'/','https://user@monitor-test.example'])
+    assert.throws(()=>trialBrowserOrigin(invalid));
+  const handler=createHandler({enabled:true,browserOrigin:origin,admitPost:async()=>'admitted',
+    readMetrics:()=>assert.fail('unauthenticated metrics read')});
+  const preflight={'access-control-request-method':'POST','access-control-request-headers':'authorization, content-type'};
+  const allowed=await call(handler,{method:'OPTIONS',hdr:{...preflight,origin}});
+  assert.equal(allowed.status,204);
+  assert.equal(allowed.headers['Access-Control-Allow-Origin'],origin);
+  assert.equal((await call(handler,{method:'OPTIONS',hdr:{...preflight,origin:officialOrigin}})).status,403);
+  assert.equal((await call(handler,{hdr:{origin}})).status,401);
 });
 
 test('requires revocation check, production issuer, verified Google session and matching subject',async()=>{

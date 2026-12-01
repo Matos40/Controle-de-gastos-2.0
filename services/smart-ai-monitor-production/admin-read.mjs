@@ -70,7 +70,14 @@ export function createProductionReader(db) {
   };
 }
 
-export function createHandler({verifyToken,authorize=readOperator,readMetrics,admitPost,windowOpen=()=>true,enabled=false}) {
+export function trialBrowserOrigin(value=officialOrigin) {
+  const url=new URL(value);
+  if(url.protocol!=='https:'||url.origin!==value||url.port||!url.hostname.includes('.'))
+    throw Error('INVALID_TRIAL_BROWSER_ORIGIN');
+  return value;
+}
+
+export function createHandler({verifyToken,authorize=readOperator,readMetrics,admitPost,windowOpen=()=>true,enabled=false,browserOrigin=officialOrigin}) {
   let active=0;
   return async function handle(req,res) {
     const origin=req.headers.origin;
@@ -78,7 +85,7 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
       res.writeHead(status,{
         'Cache-Control':'no-store','Vary':'Origin',
         'Content-Type':'application/json; charset=utf-8',
-        ...(origin===officialOrigin?{'Access-Control-Allow-Origin':officialOrigin}:{}),...extra,
+        ...(origin===browserOrigin?{'Access-Control-Allow-Origin':browserOrigin}:{}),...extra,
       });
       res.end(body===undefined?undefined:JSON.stringify(body));
     };
@@ -91,7 +98,7 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
       if(admission!=='admitted')return send(503,{error:'TRIAL_QUOTA_UNAVAILABLE'});
     }
     if(req.url!==endpoint||!enabled)return send(404,{error:'NOT_FOUND'});
-    if(origin!==officialOrigin)return send(403,{error:'ACCESS_DENIED'});
+    if(origin!==browserOrigin)return send(403,{error:'ACCESS_DENIED'});
     if(req.method==='OPTIONS'){
       const headers=(req.headers['access-control-request-headers']??'').split(',').map(h=>h.trim().toLowerCase());
       if(req.headers['access-control-request-method']!=='POST'||headers.some(h=>!['authorization','content-type'].includes(h)))
