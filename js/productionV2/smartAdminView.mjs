@@ -26,6 +26,12 @@ function selector(label, options) {
   return node;
 }
 function renderConsumption(account) {
+  if(account.monitorUsage?.state==='absent')return el('p','Sem registros de consumo para esta conta no mês UTC.');
+  if(account.monitorUsage&&!Number.isSafeInteger(account.monitorUsage.reads))return el('p','Consumo indisponível para esta conta no mês UTC.');
+  if(account.monitorUsage){
+    const row=account.monitorUsage;
+    return el('p',`${row.coverageIncomplete?'Cobertura incompleta · ':''}Requisições: ${row.requests} · leituras: ${row.reads} · faturas concluídas: ${row.completed} · tokens informados: ${row.tokensReported ?? 'desconhecidos'}${row.tokenState==='partial'?' (parcial)':''}`);
+  }
   if (!account.usage) {
     const unavailable=el('div','','v345-usage');
     unavailable.append(el('p',account.usageUnavailable?'Consumo indisponível · leitor desativado no Spark online':'Sem cota de leitor'));
@@ -217,7 +223,9 @@ export function mountAdmin({api, role, uid}) {
     exit.focus();
     try {
       if (!await api.role()) throw Error('ADMIN_DENIED');
-      const [accounts,auditResult,metrics]=await Promise.all([api.list(),api.audit().then(value=>({value}),()=>({unavailable:true})),api.monitor().catch(()=>({unavailable:true}))]);
+      const [accounts,auditResult]=await Promise.all([api.list(),api.audit().then(value=>({value}),()=>({unavailable:true}))]);
+      if(epoch!==serial)return;
+      const metrics=api.monitorPage?null:await api.monitor(accounts.map(account=>account.uid)).catch(()=>({unavailable:true}));
       const audit=auditResult.value??[];
       if (epoch !== serial) return;
       status.textContent = (typeof message === 'string' ? message + ' ' : '') + accounts.length + ' contas nesta amostra, até 100.';
@@ -247,9 +255,110 @@ export function mountAdmin({api, role, uid}) {
       search.value=filters.search;plan.value=filters.plan;state.value=filters.state;roleFilter.value=filters.admins?'admins':'';
       const monitor=el('details','','v3467-ai v3467-monitor');monitor.append(el('summary','Smart AI Monitor'));
       const consumption=el('section','','admin-stats');consumption.id='v3473Monitor';
-      if(metrics?.unavailable||!metrics?.outcomes?.month||!metrics?.global?.used||!metrics?.global?.limits)consumption.append(el('p','Consumo e orçamento indisponíveis.'));
+      const pageRows=new Map();
+      if(api.monitorPage){
+        const month=el('input');
+        month.type='month';
+        month.value=new Date().toISOString().slice(0,7);
+        month.setAttribute('aria-label','Mês UTC do consumo');
+        const previous=el('button','Anterior','admin-action');
+        const next=el('button','Próxima','admin-action');
+        previous.type=next.type='button';
+        const navigation=el('div','','raytech-monitor-toolbar');
+        const monthField=el('label','','raytech-monitor-month');
+        monthField.append(el('span','Mês de referência'),month);
+        const paging=el('div','','raytech-monitor-paging');
+        paging.append(previous,next);
+        navigation.append(monthField,paging);
+        const data=el('div','','raytech-monitor-data');
+        data.setAttribute('aria-live','polite');
+        consumption.append(navigation,data);
+        let offset=0,query=0;
+        const loadPage=async()=>{
+          const id=++query;
+          const clients=accounts.slice(offset,offset+20);
+          previous.disabled=next.disabled=true;
+          pageRows.clear();
+          render();
+          data.replaceChildren(el('p','Consultando consumo registrado.'));
+          try {
+            const page=await api.monitorPage(month.value,clients.map(account=>account.uid));
+            if(epoch!==serial||query!==id||!monitor.open)return;
+            if(page.unavailable){
+              data.replaceChildren(el('p','Consulta de consumo indisponível.'));
+              return;
+            }
+            const byUid=new Map((page.observed?.rows??[]).map(row=>[row.uid,row]));
+            const formatCounts=value=>value?.formats
+              ? ` · ${value.formats.pdf} PDF · ${value.formats.image} imagem · ${value.formats.unknown} sem tipo`
+              : ' · Tipo de arquivo desconhecido';
+            for(const account of clients){
+              const value=byUid.get(account.uid);
+              pageRows.set(account.uid,value?{...value,coverageIncomplete:true}:{state:'unavailable'});
+            }
+            render();
+            const rows=clients.map(account=>{
+              const value=pageRows.get(account.uid);
+              return el('p',`${account.name||account.email||'Cliente'} · ${Number.isSafeInteger(value?.reads)
+                ? `${value.requests} requisições · ${value.reads} leituras · ${value.completed} faturas · ${value.failed} falhas · ${value.tokensReported??'—'} tokens informados${formatCounts(value)}`
+                : value?.state==='absent'?'Sem registros':'Consumo indisponível'}`);
+            });
+            const total=page.observed?.total;
+            const notice=el('p','Cobertura incompleta. Os números mostram somente o consumo registrado.','raytech-monitor-notice');
+            const summary=el('section','','raytech-monitor-summary');
+            summary.append(el('h3','Resumo parcial do aplicativo'));
+            if(total){
+              const values=[
+                ['Requisições',total.requests],['Leituras',total.reads],
+                ['Faturas concluídas',total.completed],['Tokens informados',total.tokensReported??'—']
+              ];
+              const cards=el('div','','raytech-monitor-cards');
+              for(const [label,value] of values){
+                const card=el('div','','raytech-monitor-card');
+                card.append(el('span',label),el('strong',String(value)));
+                cards.append(card);
+              }
+              summary.append(cards,el('p',formatCounts(total).replace(/^ · /,''),'raytech-monitor-formats'));
+            }else summary.append(el('p',page.state==='absent'?'Sem registros para o mês UTC.':'Resumo do aplicativo indisponível para este mês.'));
+            const details=el('section','','raytech-monitor-clients');
+            details.append(el('h3','Histórico por cliente'),...rows);
+            data.replaceChildren(notice,summary,el('p','Custo Gemini indisponível para estes registros.','raytech-monitor-cost'),details);
+          }catch{
+            if(epoch===serial&&query===id&&monitor.open){
+              for(const account of clients)pageRows.set(account.uid,{state:'unavailable'});
+              render();
+              data.replaceChildren(el('p','Consulta de consumo indisponível.'));
+            }
+          }finally{
+            if(epoch===serial&&query===id){
+              previous.disabled=offset===0;
+              next.disabled=offset+20>=accounts.length;
+            }
+          }
+        };
+        monitor.addEventListener('toggle',()=>{if(monitor.open)void loadPage();else ++query;});
+        month.addEventListener('change',()=>{offset=0;if(monitor.open)void loadPage();else{pageRows.clear();render();}});
+        previous.addEventListener('click',()=>{offset=Math.max(0,offset-20);void loadPage();});
+        next.addEventListener('click',()=>{offset+=20;void loadPage();});
+      }
+      const observed=metrics?.state==='unknown'&&metrics.observed?.total?metrics.observed:null;
+      const displayed=observed??(metrics?.state==='available'?metrics:null);
+      if(api.monitorPage){ /* The panel loads its own bounded page on demand. */ }
+      else if(displayed?.total){
+        if(observed)consumption.append(el('p','Cobertura incompleta. Os números abaixo mostram somente o consumo registrado.'));
+        const {requests,reads,completed,failed,pending,tokensReported,tokenState}=displayed.total;
+        consumption.append(el('p',`Mês UTC ${metrics.period} · ${requests} requisições · ${reads} leituras · ${completed} concluídas · ${failed} falhas · ${pending} pendentes`),
+          el('p',tokensReported===null?'Tokens desconhecidos':`Tokens informados: ${tokensReported}${tokenState==='partial'?' (parcial)':''}`));
+        monitor.append(el('p','Custo e orçamento indisponíveis.'));
+      } else if(metrics?.state==='partial')consumption.append(el('p','Consumo parcial. O registro atingiu o limite de operações, e o total do mês não pode ser confirmado. Custo e orçamento indisponíveis.'));
+      else if(metrics?.state==='absent')consumption.append(el('p','Sem registros de consumo no mês UTC. Custo e orçamento indisponíveis.'));
+      else if(metrics?.state==='unknown')consumption.append(el('p','Consumo desconhecido. Os registros disponíveis não permitem confirmar o total. Custo e orçamento indisponíveis.'));
+      else if(metrics?.reason==='operation_limit')consumption.append(el('p','Consulta de consumo indisponível por limite de operações. Custo e orçamento indisponíveis.'));
+      else if(metrics?.unavailable||!metrics?.outcomes?.month||!metrics?.global?.used||!metrics?.global?.limits)consumption.append(el('p','Consumo e orçamento indisponíveis.'));
       else{const month=metrics.outcomes.month;for(const [label,value] of [['Reservadas',month.reserved],['Concluídas',month.completed],['Falhas',month.failed],['Pendentes',month.pending]]){const card=el('div','','admin-stat');card.append(el('small',label+' · mês UTC'),el('strong',String(value)));consumption.append(card);}monitor.append(el('p','Orçamento global simulado · mês: R$ '+(metrics.global.used.month/1000000).toFixed(2)+' / R$ '+(metrics.global.limits.month/1000000).toFixed(2)));}monitor.append(consumption);
       const rows = el('div');
+      const monitorRows=new Map((Array.isArray(displayed?.rows)?displayed.rows:[]).map(row=>
+        [row.uid,observed?{...row,coverageIncomplete:true}:row]));
       const render = () => {
         rows.replaceChildren();
         filters={search:search.value,plan:plan.value,state:state.value,admins:roleFilter.value==='admins'};
@@ -269,8 +378,18 @@ export function mountAdmin({api, role, uid}) {
           roleTag.dataset.role=account.role||'';
           const planTag=el('span',plans[account.plan]||'—','v3467-plan');planTag.dataset.value=account.plan;
           const stateTag=el('span',account.blocked?'Bloqueada':'Ativa','v3467-state');stateTag.dataset.blocked=String(account.blocked);
-          const usage=el('span',account.usage&&account.limits?account.usage.month+'/'+account.limits.month:'—','v3467-usage');usage.title=account.usage&&account.limits?'Consumo mensal UTC':'Consumo de IA indisponível';
-          const detailButton=button('Exibir detalhes',()=>edit(account,status,epoch));detailButton.setAttribute('aria-label','Exibir detalhes de '+accountLabel(account));
+          const monitorUsage=(api.monitorPage?pageRows:monitorRows).get(account.uid);
+          const pageUsage=Number.isSafeInteger(monitorUsage?.reads)
+            ? `${monitorUsage.reads} leit. / ${monitorUsage.formats?.pdf??'—'} PDF / ${monitorUsage.completed} concl.`
+            : monitorUsage?.state==='absent'?'Sem registros':monitorUsage?'Indisponível':'—';
+          const usage=el('span',api.monitorPage?pageUsage:monitorUsage?.state==='absent'?'—':monitorUsage?String(monitorUsage.reads):account.usage&&account.limits?account.usage.month+'/'+account.limits.month:'—','v3467-usage');
+          usage.title=monitorUsage?.state==='absent'?'Sem registros de consumo':monitorUsage
+            ?(monitorUsage.coverageIncomplete?'Leituras registradas no mês UTC · cobertura incompleta':'Leituras no mês UTC')
+            :account.usage&&account.limits?'Consumo mensal UTC':'Consumo de IA indisponível';
+          if(api.monitorPage)usage.title=Number.isSafeInteger(monitorUsage?.reads)
+            ? `${monitorUsage.reads} leituras, ${monitorUsage.formats?.pdf??'quantidade de'} PDFs${monitorUsage.formats?'':' desconhecida'}, ${monitorUsage.completed} faturas concluídas. Cobertura incompleta.`
+            : monitorUsage?pageUsage:'Consulte o Smart AI Monitor para este mês.';
+          const detailButton=button('Exibir detalhes',()=>edit(monitorUsage?{...account,monitorUsage}:account,status,epoch));detailButton.setAttribute('aria-label','Exibir detalhes de '+accountLabel(account));
           row.append(identity,email,roleTag,planTag,stateTag,usage,detailButton);
           rows.append(row);
         }
