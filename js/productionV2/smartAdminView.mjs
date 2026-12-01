@@ -284,6 +284,10 @@ export function mountAdmin({api, role, uid}) {
           try {
             const page=await api.monitorPage(month.value,clients.map(account=>account.uid));
             if(epoch!==serial||query!==id||!monitor.open)return;
+            if(page.denied){
+              data.replaceChildren(el('p','Acesso ao histórico negado. Confira sua sessão e a permissão Owner/Admin.'));
+              return;
+            }
             if(page.unavailable){
               data.replaceChildren(el('p','Consulta de consumo indisponível.'));
               return;
