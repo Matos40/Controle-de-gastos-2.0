@@ -70,7 +70,7 @@ export function createProductionReader(db) {
   };
 }
 
-export function createHandler({verifyToken,authorize=readOperator,readMetrics,enabled=false}) {
+export function createHandler({verifyToken,authorize=readOperator,readMetrics,admitPost,windowOpen=()=>true,enabled=false}) {
   let active=0;
   return async function handle(req,res) {
     const origin=req.headers.origin;
@@ -82,6 +82,14 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,en
       });
       res.end(body===undefined?undefined:JSON.stringify(body));
     };
+    if(enabled&&!windowOpen())return send(410,{error:'TRIAL_CLOSED'});
+    if(enabled&&req.method==='POST'){
+      let admission;
+      try{admission=await admitPost?.();}catch{}
+      if(admission==='closed')return send(410,{error:'TRIAL_CLOSED'});
+      if(admission==='exhausted')return send(429,{error:'TRIAL_QUOTA_EXHAUSTED'});
+      if(admission!=='admitted')return send(503,{error:'TRIAL_QUOTA_UNAVAILABLE'});
+    }
     if(req.url!==endpoint||!enabled)return send(404,{error:'NOT_FOUND'});
     if(origin!==officialOrigin)return send(403,{error:'ACCESS_DENIED'});
     if(req.method==='OPTIONS'){

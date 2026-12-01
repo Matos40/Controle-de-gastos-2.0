@@ -4,14 +4,21 @@ import {getAuth} from 'firebase-admin/auth';
 import {Firestore} from '@google-cloud/firestore';
 import {authProject,metricTarget,createHandler,createProductionReader} from './admin-read.mjs';
 
+import {createStorageQuotaStore,createTrialQuota,trialWindow,verifyTrialRuntime} from './trial-quota.mjs';
+
 const enabled=process.env.RAYTECH_PRODUCTION_MONITOR_READ==='1';
 const port=Number(process.env.PORT??8080);
 if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_PORT');
 if(enabled&&['FIREBASE_AUTH_EMULATOR_HOST','FIRESTORE_EMULATOR_HOST','FIREBASE_CONFIG','GOOGLE_APPLICATION_CREDENTIALS']
   .some(key=>process.env[key]!==undefined))throw Error('INVALID_CLOUD_RUNTIME');
 
-let verifyToken,readMetrics;
+let verifyToken,readMetrics,admitPost,windowOpen;
 if(enabled){
+  const window=trialWindow(process.env.RAYTECH_MONITOR_TRIAL_ID,process.env.RAYTECH_MONITOR_TRIAL_START_UTC,
+    process.env.RAYTECH_MONITOR_TRIAL_END_UTC);
+  await verifyTrialRuntime(process.env.K_SERVICE);
+  windowOpen=()=>Date.now()>=window.start&&Date.now()<window.end;
+  admitPost=createTrialQuota({window,store:createStorageQuotaStore(window)});
   const auth=getAuth(initializeApp({projectId:authProject},'monitor-production-auth'));
   const db=new Firestore(metricTarget);
   const reader=createProductionReader({projectId:db.projectId,databaseId:db.databaseId,
@@ -19,4 +26,4 @@ if(enabled){
   verifyToken=(token,revocation)=>auth.verifyIdToken(token,revocation);
   readMetrics=reader;
 }
-createServer({requestTimeout:8000,headersTimeout:3000},createHandler({enabled,verifyToken,readMetrics})).listen(port,'0.0.0.0');
+createServer({requestTimeout:8000,headersTimeout:3000},createHandler({enabled,verifyToken,readMetrics,admitPost,windowOpen})).listen(port,'0.0.0.0');

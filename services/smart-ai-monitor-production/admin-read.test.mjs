@@ -20,7 +20,7 @@ test('denies disabled, unrelated routes, origins and unauthenticated requests wi
   const fail=()=>assert.fail('unexpected call');
   const deps={verifyToken:fail,authorize:fail,readMetrics:fail};
   assert.equal((await call(createHandler(deps))).status,404);
-  const handler=createHandler({...deps,enabled:true});
+  const handler=createHandler({...deps,enabled:true,admitPost:async()=>'admitted'});
   assert.equal((await call(handler,{url:'/api/workspaceReadInvoice'})).status,404);
   assert.equal((await call(handler,{hdr:{...headers,origin:'https://raytech-cg-homologacao.web.app'}})).status,403);
   assert.equal((await call(handler,{hdr:{origin:officialOrigin}})).status,401);
@@ -36,7 +36,7 @@ test('requires revocation check, production issuer, verified Google session and 
   const fail=()=>assert.fail('metrics or entitlement called');
   for(const candidate of [null,{...claims,aud:'raytech-cg-homologacao',iss:'https://securetoken.google.com/raytech-cg-homologacao'},
     {...claims,sub:'other'},{...claims,email_verified:false},{...claims,firebase:{sign_in_provider:'password'}}]){
-    const result=await call(createHandler({enabled:true,verifyToken:async (token,revocation)=>{
+    const result=await call(createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async (token,revocation)=>{
       assert.equal(token,'fake.jwt');assert.equal(revocation,true);
       if(!candidate)throw Error('revoked');return candidate;
     },authorize:fail,readMetrics:fail}));
@@ -47,7 +47,7 @@ test('requires revocation check, production issuer, verified Google session and 
 test('authenticates caller on the server and rejects client authority and unbounded selectors',async()=>{
   let reads=0;
   let permitted=false;
-  const handler=createHandler({enabled:true,verifyToken:async()=>claims,authorize:async (token,uid)=>{
+  const handler=createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async()=>claims,authorize:async (token,uid)=>{
     assert.equal(token,'fake.jwt');assert.equal(uid,'actor');return permitted;
   },readMetrics:async (month,uids)=>{
     reads++;
@@ -121,7 +121,7 @@ test('backend failures are sanitized and concurrency is bounded',async()=>{
   const ready=new Promise(resolve=>{unblock=resolve;});
   let entered;
   const inRead=new Promise(resolve=>{entered=resolve;});
-  const handler=createHandler({enabled:true,verifyToken:async()=>claims,authorize:async()=>true,
+  const handler=createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async()=>claims,authorize:async()=>true,
     readMetrics:async()=>{entered();await ready;throw Error('synthetic sensitive detail');}});
   const first=call(handler);
   await inRead;
