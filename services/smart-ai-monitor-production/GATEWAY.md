@@ -1,0 +1,16 @@
+# Gateway de consulta administrativa
+
+O navegador oficial chama `POST /api/workspaceInvoiceMonitorAdmin` no gateway HTTPS com o ID token Firebase de produção. O gateway aceita somente a origem `https://matos40.github.io` e confere emissor, audiência, revogação, UID, perfil ativo e papel Owner/Admin. O gateway nunca escolhe o destino a partir de dados do navegador. Encaminha a sessão Firebase no header Authorization e usa um ID token de workload separado em X-Serverless-Authorization, emitido para a URL canônica do Monitor privado. O Monitor repete a autorização da sessão e mantém a suspensão e a cota. O gateway não tem acesso ao bucket de controle nem aos bancos de métricas e finanças.
+
+## Recursos e IAM a validar antes de implantar
+
+- Cloud Run dedicado `raytech-monitor-production-gateway` no projeto `raytech-3d`, construído com `Dockerfile.gateway`. Usar cobrança por requisição, 1 vCPU, 512 MiB, mínimo zero, máximo uma instância e timeout de 10 segundos. Preservar a suspensão do Monitor.
+- Identidade sem chave `raytech-monitor-prod-gateway@raytech-3d.iam.gserviceaccount.com`. Conceder `roles/run.invoker` apenas na política do serviço Monitor privado, e permissão mínima `firebaseauth.users.get` no projeto `raytech-cg-producao` para verificar revogação. As consultas do perfil administrativo usam o token do solicitante e as regras existentes. Nenhum usuário final recebe IAM.
+- Reutilizar o manifesto e as dependências do serviço aprovado, mantendo identidades e código de inicialização separados. O gateway homologado não é um destino de produção. Reutilizá-lo em execução misturaria os dois projetos de autenticação e seus privilégios.
+- Usar o rótulo `raytech-purpose=monitor-prod-read` no gateway e na revisão. O orçamento existente de R$ 5 filtra esse rótulo. Verificar atribuição de custos após o faturamento. Referência de computação ativa para 100 chamadas de 10 segundos, cerca de US$ 0,025 adicionais antes da franquia, sem contar partidas, Auth, Storage, leituras administrativas, logs, rede, build e Registry. Tráfego rejeitado pelo gateway pode gerar custo antes da cota do Monitor. Alertas podem atrasar. Para conter abuso ou custo, fechar a exposição do gateway exato e preservar a suspensão do Monitor.
+
+## Validação e conexão futura
+
+Após autorização específica, criar a identidade e os vínculos mínimos, construir somente a imagem do gateway e implantar com a flag de aplicação inicialmente desligada. Verificar o destino e a política do Monitor privado. Em validação controlada, ligar a flag `RAYTECH_PRODUCTION_MONITOR_GATEWAY=1` somente no gateway, com o Monitor suspenso, e observar 204 no preflight autorizado, 401 sem sessão, 403 para origem ou papel indevido e 410 vindo do Monitor para uma sessão Owner/Admin legítima. Verificar que o contador do Monitor fica intacto. Fechar a exposição do gateway após a verificação se a conexão não for aprovada.
+
+Consultar a URL canônica do gateway por metadados do Cloud Run e preservar a rota exata. Configurar futuramente essa URL HTTPS e somente sua origem no `connect-src` do frontend isolado. A URL do Monitor privado é audiência IAM do gateway e nunca é configurada como destino do navegador. Enquanto o gateway não tiver URL validada, manter `monitorEndpoint` nulo.
