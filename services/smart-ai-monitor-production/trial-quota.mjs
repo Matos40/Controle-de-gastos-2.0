@@ -40,6 +40,10 @@ export function createTrialQuota({window,store,clock=Date.now}) {
 
 export async function verifyTrialRuntime(service,transport=fetch){
   if(service!==trialService)throw Error('INVALID_TRIAL_SERVICE');
+  return verifyProductionMonitorIdentity(transport);
+}
+
+export async function verifyProductionMonitorIdentity(transport=fetch){
   const read=async path=>{
     const response=await transport(metadata+'/'+path,{headers:{'Metadata-Flavor':'Google'},redirect:'error',signal:AbortSignal.timeout(1500)});
     if(!response.ok)throw Error('METADATA_UNAVAILABLE');
@@ -50,8 +54,11 @@ export async function verifyTrialRuntime(service,transport=fetch){
 }
 
 export function createStorageQuotaStore(window,transport=fetch) {
-  const object='trials/'+window.id+'.json';
-  const bucketPath='/b/'+quotaBucket+'/o';
+  return createGenerationStore(quotaBucket,'trials/'+window.id+'.json',transport);
+}
+
+export function createGenerationStore(bucket,object,transport=fetch) {
+  const bucketPath='/b/'+bucket+'/o';
   const resource='https://storage.googleapis.com/storage/v1'+bucketPath+'/'+encodeURIComponent(object);
   const upload='https://storage.googleapis.com/upload/storage/v1'+bucketPath;
   const authenticated=async (url,signal,options={})=>{

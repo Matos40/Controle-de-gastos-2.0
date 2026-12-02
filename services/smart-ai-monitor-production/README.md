@@ -27,3 +27,13 @@ Use trial-shutdown.mjs para gerar a configuração do Cloud Scheduler após rele
 Após a janela, confirme HTTP 404 para o serviço, remova somente job, vínculo de exclusão, identidade auxiliar e objeto de cota da janela e verifique a remoção. R$ 10 e o desligamento de R$ 8 existentes continuam exclusivos da configuração de homologação. A cota limita admissões à aplicação. POSTs recusados ainda podem consumir computação e operações de metadados, e o disparo do Scheduler depende da entrega do Google Cloud.
 
 Validação local direcionada com node --test trial-controls.test.mjs. O teste usa armazenamento e metadados fictícios e não comprova permissões efetivas do Cloud Storage nem a entrega do Scheduler ao recurso de produção.
+
+## Operação contínua de consulta
+
+O modo contínuo vem desativado. Com autorização de implantação, configure exclusivamente o serviço `raytech-monitor-production-admin` com a identidade existente de leitura, cobrança por requisição, mínimo zero, máximo uma instância e timeout de dez segundos. Configure `RAYTECH_PRODUCTION_MONITOR_CONTINUOUS=1` e um `RAYTECH_MONITOR_MONTHLY_POST_LIMIT` positivo aprovado para o ambiente. A única origem é a oficial. A ativação simultânea do modo temporário e do contínuo é rejeitada.
+
+Use um bucket privado dedicado `raytech-3d-monitor-prod-read-quota`. O objeto fixo `control/current.json` contém `period` (mês UTC), `enabled` e `used`. Inicialize-o suspenso com `used:0`. Restrinja o vínculo da identidade de leitura às operações de objeto necessárias apenas nesse caminho. As permissões de Firestore continuam de leitura. A cota é compartilhada e só admite um POST após confirmar a atualização por geração.
+
+Suspenda novas admissões gravando `enabled:false` com a geração atual e preservando `used`. Releia o objeto e confira HTTP 410. Requisições já admitidas podem concluir. Para conter tráfego e custo de computação, retire a exposição HTTP somente desse serviço e verifique o bloqueio por uma chamada externa. O estado do mês anterior falha fechado. Na virada UTC, o operador prepara o novo mês suspenso antes de reabrir. Não zere o contador no mesmo mês. A cota limita consultas aceitas, mas requisições recusadas, Storage, Firestore, logs e rede ainda podem gerar cobrança. Confirme orçamento e alertas separados antes da ativação.
+
+A URL definitiva, o bucket e a suspensão operacional ainda dependem de validação remota. Ao validar, prove a transição suspenso, ativo e suspenso antes de habilitar a URL do frontend.
