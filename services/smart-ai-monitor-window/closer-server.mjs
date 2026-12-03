@@ -32,7 +32,7 @@ function makeRuntime(transport = fetch) {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({policy})
     })
   };
-  return createGatewayLifecycle({store:createWindowStore(request),iam});
+  return createGatewayLifecycle({store:createWindowStore(request),iam,publicWindows:process.env.RAYTECH_MONITOR_PUBLIC_WINDOW_CLOSER==='enabled'});
 }
 
 // Cloud Run Invoker IAM must admit only the Scheduler identity. This server

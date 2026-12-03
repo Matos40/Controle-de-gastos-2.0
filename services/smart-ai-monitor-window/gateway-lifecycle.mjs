@@ -18,12 +18,14 @@ const isMarker = binding => binding.role === role &&
     binding.condition?.description?.split('-').slice(1).join('-'),
     binding.condition?.description?.split('-')[0]
   )) && /^(prepared|closed)-[a-z0-9-]+$/.test(binding.condition.description);
+const isPublicInvoker = binding => binding.role === role && !binding.condition && binding.members.includes('allUsers');
 const isPublic = policy => policy.bindings.some(binding =>
   binding.members.some(member => member === 'allUsers' || member === 'allAuthenticatedUsers'));
 
-export function createGatewayLifecycle({store, iam, now = Date.now, privateProofMember}) {
+export function createGatewayLifecycle({store, iam, now = Date.now, privateProofMember, publicWindows = false}) {
   // This adapter admits only the existing non-browser proof identity.
   if (privateProofMember && privateProofMember !== markerMember) throw Error('INVALID_PROOF_IDENTITY');
+  if (publicWindows && privateProofMember) throw Error('AMBIGUOUS_WINDOW_MODE');
   const grant = plan => ({
     role, members:[markerMember],
     condition:{
@@ -33,16 +35,23 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
     }
   });
 
-  async function read(resource) {
+  async function read(resource, closingWindow) {
     if (resource !== gateway) throw Error('INVALID_RESOURCE');
     const service = await iam.readService(gateway);
     const response = await iam.getIamPolicy(gateway);
     const policy = {...response, bindings:response.bindings ?? []};
     if (service.name !== gateway || !service.uid || service.invokerIamDisabled === true ||
-        !policy.etag || !Array.isArray(policy.bindings) || isPublic(policy)) {
+        !policy.etag || !Array.isArray(policy.bindings)) {
       throw Error('UNVERIFIED_GATEWAY');
     }
-    return {uid:service.uid, etag:policy.etag, public:false, policy};
+    const publicAccess = isPublic(policy);
+    if (publicAccess && (!publicWindows || !closingWindow ||
+        !hasBinding(policy,fence(closingWindow,'prepared')) ||
+        policy.bindings.some(binding => binding.members.some(member =>
+          member === 'allAuthenticatedUsers' || (member === 'allUsers' && !isPublicInvoker(binding)))))) {
+      throw Error('UNOWNED_PUBLIC_ACCESS');
+    }
+    return {uid:service.uid, etag:policy.etag, public:publicAccess, policy};
   }
 
   function write(policy, bindings) {
@@ -64,7 +73,7 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
   }
 
   async function open(plan) {
-    if (!privateProofMember) throw Error('GATEWAY_OPEN_DISABLED');
+    if (!privateProofMember && !publicWindows) throw Error('GATEWAY_OPEN_DISABLED');
     const current = await read(gateway);
     const {record} = await store.read();
     if (record?.id !== plan.id || record.state !== 'opening' || !record.openEtag ||
@@ -73,9 +82,16 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
         !hasBinding(current.policy,fence(record.id,'prepared'))) throw Error('OPEN_FENCED');
     const temporary = grant(record);
     // Exactly one write. A conflict cannot refresh the reserved etag.
-    await write(current.policy,[...current.policy.bindings,temporary]);
-    const verified = await read(gateway);
-    if (verified.uid !== record.uid || !hasBinding(verified.policy,temporary)) throw Error('OPEN_UNVERIFIED');
+    const bindings = [...current.policy.bindings];
+    if (publicWindows) {
+      const index = bindings.findIndex(binding => binding.role === role && !binding.condition);
+      if (index === -1) bindings.push({role,members:['allUsers']});
+      else bindings[index] = {...bindings[index],members:[...bindings[index].members,'allUsers']};
+    } else bindings.push(temporary);
+    await write(current.policy,bindings);
+    const verified = await read(gateway,record.id);
+    if (verified.uid !== record.uid ||
+        (publicWindows ? !verified.public : !hasBinding(verified.policy,temporary))) throw Error('OPEN_UNVERIFIED');
   }
 
   async function close({id, scheduled = false}) {
@@ -87,15 +103,19 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
       if (record.state !== 'closing' &&
           !await store.replace(generation,{...record,state:'closing'})) continue;
 
-      const current = await read(gateway);
+      const current = await read(gateway,id);
       if (current.uid !== record.uid) throw Error('GATEWAY_REPLACED');
       const pending = await store.read();
       if (pending.record?.id !== id || pending.record.state !== 'closing') return;
       const prepared = fence(id,'prepared'), closed = fence(id,'closed'), temporary = grant(record);
       const keep = current.policy.bindings.filter(binding =>
         bindingKey(binding) !== bindingKey(prepared) && bindingKey(binding) !== bindingKey(temporary) &&
-        !(isMarker(binding) && binding.condition.description.startsWith('closed-')));
-      if (!hasBinding(current.policy,closed) || hasBinding(current.policy,temporary) ||
+        !(isMarker(binding) && binding.condition.description.startsWith('closed-')))
+        .map(binding => current.public && isPublicInvoker(binding)
+          ? {...binding,members:binding.members.filter(member => member !== 'allUsers')}
+          : binding)
+        .filter(binding => binding.members.length > 0);
+      if (current.public || !hasBinding(current.policy,closed) || hasBinding(current.policy,temporary) ||
           hasBinding(current.policy,prepared)) {
         try {
           await write(current.policy,[...keep,closed]);
@@ -116,5 +136,5 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
     throw Error('CLOSURE_RETRY_EXHAUSTED');
   }
 
-  return {read,prepare,open,close,canOpen:Boolean(privateProofMember)};
+  return {read,prepare,open,close,canOpen:Boolean(privateProofMember || publicWindows)};
 }

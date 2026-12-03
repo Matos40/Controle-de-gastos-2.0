@@ -7,10 +7,11 @@ const identity='serviceAccount:raytech-mon-gw-revert@raytech-3d.iam.gserviceacco
 const legitimate={role:'roles/run.invoker',members:['serviceAccount:existing@example.test'],
   condition:{title:'legitimate',expression:'true'}};
 
-async function fixture() {
+async function fixture(publicWindows = false) {
   let record={resource:gateway,id:'a',uid:'uid-1',etag:'0',deadline:100,state:'arming'};
   let generation=0, count=0, clock=1;
-  let policy={version:3,etag:'0',bindings:[legitimate]};
+  const privateInvoker={role:'roles/run.invoker',members:['serviceAccount:existing-public-binding@example.test']};
+  let policy={version:3,etag:'0',bindings:publicWindows?[legitimate,privateInvoker]:[legitimate]};
   const store={
     read:async()=>({record,generation}),
     replace:async(expected,value)=>{
@@ -27,10 +28,10 @@ async function fixture() {
       policy={...next,etag:String(++count)};
     }
   };
-  const create=()=>createGatewayLifecycle({store,iam,now:()=>clock,privateProofMember:identity});
+  const create=()=>createGatewayLifecycle({store,iam,now:()=>clock,privateProofMember:publicWindows?undefined:identity,publicWindows});
   const openEtag=await create().prepare(record);
   await store.replace(generation,{...record,openEtag,state:'opening'});
-  return {store,iam,create,plan:record,expire:()=>{clock=100;},policy:()=>policy};
+  return {store,iam,create,privateInvoker,plan:record,expire:()=>{clock=100;},policy:()=>policy};
 }
 
 test('manual and automatic close invalidate a delayed IAM write',async()=>{
@@ -91,4 +92,27 @@ test('failed closure state write prevents IAM mutation',async()=>{
   f.store.replace=async()=>{throw Error('storage');};
   await assert.rejects(f.create().close({id:'a'}),/storage/);
   assert.deepEqual(f.policy(),policy);
+});
+
+test('public-window closer removes only the window invoker from the unconditional role',async()=>{
+  const f=await fixture(true);
+  await f.create().open(f.plan);
+  const exposed=f.policy();
+  assert.ok(exposed.bindings.some(binding=>binding.members.includes('allUsers')));
+  await f.create().close({id:'a'});
+  assert.deepEqual(f.policy().bindings.slice(0,2),[legitimate,f.privateInvoker]);
+  assert.ok(f.policy().bindings.every(binding=>!binding.members.includes('allUsers')));
+  assert.equal((await f.store.read()).record.state,'closed');
+  await assert.rejects(f.iam.setIamPolicy(gateway,exposed),/conflict/);
+});
+
+test('public-window closer refuses public IAM that is unrelated to its reservation',async()=>{
+  const f=await fixture(true);
+  const p=f.policy();
+  await f.iam.setIamPolicy(gateway,{...p,bindings:[
+    ...p.bindings,{role:'roles/run.viewer',members:['allUsers']}
+  ]});
+  const unchanged=f.policy();
+  await assert.rejects(f.create().close({id:'a'}),/UNOWNED_PUBLIC_ACCESS/);
+  assert.deepEqual(f.policy(),unchanged);
 });
