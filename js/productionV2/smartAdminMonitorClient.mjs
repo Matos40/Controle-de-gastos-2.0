@@ -1,4 +1,6 @@
 export const monitorEnabled=false;
+// A production HTTPS endpoint is inserted only after its entry protection is verified.
+export const monitorWindowEndpoint=null;
 export const monitorEndpoint='https://raytech-monitor-production-gateway-w53q6gh2xq-uc.a.run.app/api/workspaceInvoiceMonitorAdmin';
 const officialOrigin='https://matos40.github.io';
 
@@ -28,6 +30,37 @@ export function createMonitorPage({enabled=monitorEnabled,origin,getSession,uid,
       return page;
     } catch {
       return getSession()===session?{connectionError:true}:{denied:true};
+    }
+  };
+}
+
+export function createMonitorWindow({endpoint=monitorWindowEndpoint,origin,uid,getSession,reauthenticate,transport=fetch}) {
+  if (!endpoint || origin!==officialOrigin) return undefined;
+  const url=new URL(endpoint);
+  if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search||url.pathname!=='/api/monitorWindow'){
+    throw Error('MONITOR_WINDOW_ENDPOINT');
+  }
+  return async action=>{
+    if(!['status','open','close'].includes(action))return {status:400};
+    const session=getSession();
+    if(!session||session.uid!==uid)return {status:401};
+    try{
+      if(action==='open')await reauthenticate(session);
+      if(getSession()!==session)return {status:401};
+      const token=await session.getIdToken(action==='open');
+      if(getSession()!==session)return {status:401};
+      const response=await transport(url.href,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',
+        signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+        body:JSON.stringify({action})});
+      if(getSession()!==session)return {status:401};
+      if(!response.ok)return {status:response.status};
+      const result=await response.json();
+      if(getSession()!==session)return {status:401};
+      if(!['protected','arming','opening','open','closing','expired'].includes(result?.state)||
+          (result.state==='open'&&!Number.isSafeInteger(result.deadline)))return {status:503};
+      return {status:response.status,state:result.state,deadline:result.deadline};
+    }catch{
+      return getSession()===session?{status:503}:{status:401};
     }
   };
 }

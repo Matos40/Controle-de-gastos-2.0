@@ -21,7 +21,8 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       return {status: 401};
     }
     try {
-      if (await readRole(session.uid) !== 'owner') return {status: 403};
+      const role = await readRole(session.uid);
+      if (role !== 'owner' && !(action === 'status' && role === 'admin')) return {status: 403};
       const timestamp = now();
       if (action === 'open' && (!Number.isSafeInteger(session.auth_time) ||
           timestamp - session.auth_time * 1000 > 5 * minute ||
@@ -30,7 +31,8 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       const {generation, record} = await store.read();
       if (action === 'status') {
         if (!record) return {status: 200, state: 'protected'};
-        const state = record.deadline <= timestamp ? 'expired' : record.state;
+        const state = record.state === 'closed' ? 'protected' :
+          record.deadline <= timestamp ? 'expired' : record.state;
         return {status: 200, state, deadline: record.deadline};
       }
       if (action === 'close') {
@@ -59,11 +61,11 @@ export function createWindowController({verifyToken, readRole, store, closer, in
         const opening = {...plan, state:'opening', openEtag};
         const pending = await store.read();
         if (pending.record?.id !== plan.id || pending.record.state !== 'arming') throw Error('window');
-        if (!await store.replace(pending.generation, {...plan, state: 'opening'})) throw Error('window');
+        if (!await store.replace(pending.generation, opening)) throw Error('window');
         await ingress.open(opening);
         const opened = await store.read();
         if (opened.record?.id !== plan.id || opened.record.state !== 'opening' ||
-            !await store.replace(opened.generation, {...plan, state: 'open'})) throw Error('window');
+            !await store.replace(opened.generation, {...opening, state: 'open'})) throw Error('window');
         return {status: 200, state: 'open', deadline: plan.deadline};
       } catch {
         // Preserve the reservation and scheduled closure if immediate recovery fails.
