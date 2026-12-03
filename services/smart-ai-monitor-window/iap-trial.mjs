@@ -16,7 +16,7 @@ try{
   };
   const consult=async opening=>{
     setBusy(true);
-    status.textContent='Aguardando autenticaÃƒÂ§ÃƒÂ£o.';
+    status.textContent='Aguardando autentica\u00e7\u00e3o.';
     let stage='Firebase';
     try{
       const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
@@ -25,16 +25,21 @@ try{
       const result=await fetch(opening?'/api/window-open':'/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
         credentials:'same-origin',headers:{'X-Raytech-Firebase-Authorization':'Bearer '+token}});
       if(result.headers.get('x-goog-iap-generated-response')){
-        status.textContent='SessÃƒÂ£o IAP indisponÃƒÂ­vel Ã‚Â· HTTP '+result.status+'.';
+        status.textContent='Sess\u00e3o IAP indispon\u00edvel \u00b7 HTTP '+result.status+'.';
         return;
       }
-      status.textContent=result.ok&&(await result.json()).state==='protected'
-        ?'HTTP 200 Ã‚Â· Monitor protegido. Abertura desativada.'
-        :'Acesso indisponÃƒÂ­vel Ã‚Â· HTTP '+result.status+'.';
+      const resultState=result.ok?await result.json():null;
+      if(opening&&resultState?.state==='open'&&Number.isSafeInteger(resultState.deadline))
+        status.textContent='HTTP 200 \u00b7 Janela aberta at\u00e9 '+new Date(resultState.deadline).toLocaleTimeString()+'.';
+      else if(resultState?.state==='scheduler_confirmed')
+        status.textContent='HTTP 200 \u00b7 Job de fechamento confirmado. Abertura desativada.';
+      else if(resultState?.state==='protected')
+        status.textContent='HTTP 200 \u00b7 Monitor protegido.';
+      else status.textContent='Acesso indispon\u00edvel \u00b7 HTTP '+result.status+'.';
     }catch{
       status.textContent=stage==='Firebase'
-        ?'NÃƒÂ£o foi possÃƒÂ­vel concluir o login Firebase.'
-        :'NÃƒÂ£o foi possÃƒÂ­vel consultar o estado. Reabra a pÃƒÂ¡gina pelo IAP.';
+        ?'N\u00e3o foi poss\u00edvel concluir o login Firebase.'
+        :'N\u00e3o foi poss\u00edvel consultar o estado. Reabra a p\u00e1gina pelo IAP.';
     }finally{
       await signOut(auth).catch(()=>{});
       setBusy(false);
@@ -44,5 +49,5 @@ try{
   button.addEventListener('click',()=>void consult(false));
   open?.addEventListener('click',()=>void consult(true));
 }catch{
-  status.textContent='ConfiguraÃƒÂ§ÃƒÂ£o indisponÃƒÂ­vel.';
+  status.textContent='Configura\u00e7\u00e3o indispon\u00edvel.';
 }
