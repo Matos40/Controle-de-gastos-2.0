@@ -42,6 +42,8 @@ function fixture(options = {}) {
       }
     },
     ingress: {
+      canOpen: true,
+      prepare: async () => 'prepared-etag',
       read: async () => ({public:exposed,uid:'fixed',etag:'fixed'}),
       open: async () => {
         events.push('opened');

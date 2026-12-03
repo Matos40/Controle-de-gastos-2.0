@@ -3,50 +3,46 @@ import assert from 'node:assert/strict';
 import {gateway} from './controller.mjs';
 import {createGatewayLifecycle} from './gateway-lifecycle.mjs';
 
-function fixture() {
-  const plan = {resource:gateway,id:'a',uid:'gateway-uid',etag:'0',deadline:100,state:'opening'};
-  let record = plan, generation = 0, version = 0, time = 10;
-  let service = {name:gateway,uid:plan.uid,etag:'0',invokerIamDisabled:false,publicIam:false,labels:{}};
-  const store = {
+const identity='serviceAccount:raytech-mon-gw-revert@raytech-3d.iam.gserviceaccount.com';
+const legitimate={role:'roles/run.invoker',members:['serviceAccount:existing@example.test'],
+  condition:{title:'legitimate',expression:'true'}};
+
+async function fixture() {
+  let record={resource:gateway,id:'a',uid:'uid-1',etag:'0',deadline:100,state:'arming'};
+  let generation=0, count=0, clock=1;
+  let policy={version:3,etag:'0',bindings:[legitimate]};
+  const store={
     read:async()=>({record,generation}),
     replace:async(expected,value)=>{
       if(expected!==generation)return false;
-      record=value;
-      generation++;
-      return true;
+      generation++;record=value;return true;
     }
   };
-  const cloudRun = {
-    read:async()=>service,
-    patch:async(resource,p)=>{
+  const iam={
+    readService:async()=>({name:gateway,uid:'uid-1'}),
+    getIamPolicy:async()=>policy,
+    setIamPolicy:async(resource,next)=>{
       assert.equal(resource,gateway);
-      if(p.etag!==service.etag)throw Object.assign(Error('conflict'),{code:'ETAG_CONFLICT'});
-      service={...service,etag:String(++version),invokerIamDisabled:p.invokerIamDisabled,
-        labels:{...service.labels,[p.label[0]]:p.label[1]}};
+      if(next.etag!==policy.etag)throw Object.assign(Error('conflict'),{code:409});
+      policy={...next,etag:String(++count)};
     }
   };
-  const create=()=>createGatewayLifecycle({store,cloudRun,now:()=>time});
-  return {plan,store,cloudRun,create,expire:()=>{time=100;}, service:()=>service};
+  const create=()=>createGatewayLifecycle({store,iam,now:()=>clock,privateProofMember:identity});
+  const openEtag=await create().prepare(record);
+  await store.replace(generation,{...record,openEtag,state:'opening'});
+  return {store,iam,create,plan:record,expire:()=>{clock=100;},policy:()=>policy};
 }
 
-test('rejects late open and completes scheduled fence',async()=>{
-  const f=fixture();
-  f.expire();
-  await assert.rejects(f.create().open(f.plan),/OPEN_FENCED/);
-  await f.create().close({id:'a',scheduled:true});
-  assert.equal(f.service().invokerIamDisabled,false);
-  assert.notEqual(f.service().etag,f.plan.etag);
-});
-
-test('manual and duplicate scheduled closure fence an already dispatched opener',async()=>{
-  const f=fixture();
-  const patch=f.cloudRun.patch;
-  let resume, arrived;
-  const blocked=new Promise(resolve=>{resume=resolve;});
+test('manual and automatic close invalidate a delayed IAM write',async()=>{
+  const f=await fixture(), set=f.iam.setIamPolicy;
+  let arrived,resume;
   const started=new Promise(resolve=>{arrived=resolve;});
-  f.cloudRun.patch=async(resource,p)=>{
-    if(p.invokerIamDisabled){arrived();await blocked;}
-    await patch(resource,p);
+  const blocked=new Promise(resolve=>{resume=resolve;});
+  f.iam.setIamPolicy=async(resource,policy)=>{
+    if(policy.bindings.some(b=>b.condition?.title==='MonitorWindowPrivateProof')){
+      arrived();await blocked;
+    }
+    await set(resource,policy);
   };
   const opening=assert.rejects(f.create().open(f.plan),/conflict/);
   await started;
@@ -54,42 +50,45 @@ test('manual and duplicate scheduled closure fence an already dispatched opener'
   await Promise.all([f.create().close({id:'a'}),f.create().close({id:'a',scheduled:true})]);
   resume();
   await opening;
-  assert.equal(f.service().invokerIamDisabled,false);
   assert.equal((await f.store.read()).record.state,'closed');
+  assert.deepEqual(f.policy().bindings[0],legitimate);
+  assert.equal(f.policy().bindings.length,2);
+  assert.equal(f.policy().bindings[1].condition.expression,'false');
 });
 
-test('restart reconciles accepted opening with lost reply and retries one etag conflict',async()=>{
-  const f=fixture();
-  const patch=f.cloudRun.patch;
-  let conflict=true;
-  f.cloudRun.patch=async(resource,p)=>{
-    if(!p.invokerIamDisabled&&conflict){
-      conflict=false;
-      await patch(resource,{...p,invokerIamDisabled:true,label:['unrelated','present']});
-    }
-    await patch(resource,p);
-    if(p.invokerIamDisabled)throw Error('lost reply');
+test('new instance closes after an ambiguous successful IAM write',async()=>{
+  const f=await fixture(), set=f.iam.setIamPolicy;
+  f.iam.setIamPolicy=async(resource,policy)=>{
+    await set(resource,policy);
+    if(policy.bindings.some(b=>b.condition?.title==='MonitorWindowPrivateProof'))throw Error('lost reply');
   };
   await assert.rejects(f.create().open(f.plan),/lost reply/);
-  assert.equal(f.service().invokerIamDisabled,true);
   f.expire();
   await f.create().close({id:'a',scheduled:true});
-  assert.equal(f.service().invokerIamDisabled,false);
-  assert.equal(f.service().labels.unrelated,'present');
+  assert.deepEqual(f.policy().bindings[0],legitimate);
+  assert.equal(f.policy().bindings.length,2);
 });
 
-test('failed state write prevents closure mutation and old callback ignores later window',async()=>{
-  const f=fixture();
-  const replace=f.store.replace;
-  f.store.replace=async()=>{throw Error('storage');};
-  await assert.rejects(f.create().close({id:'a'}),/storage/);
-  assert.equal(f.service().etag,'0');
-  f.store.replace=replace;
+test('an expired or old window cannot use a refreshed etag or close its successor',async()=>{
+  const f=await fixture();
+  f.expire();
+  await assert.rejects(f.create().open(f.plan),/OPEN_FENCED/);
   await f.create().close({id:'a'});
   const {generation}=await f.store.read();
-  await f.store.replace(generation,{...f.plan,id:'b',etag:f.service().etag});
-  const etag=f.service().etag;
+  await f.store.replace(generation,{...f.plan,id:'b',etag:f.policy().etag,state:'arming',deadline:200});
+  const openEtag=await f.create().prepare((await f.store.read()).record);
+  const next=await f.store.read();
+  await f.store.replace(next.generation,{...next.record,openEtag,state:'opening',deadline:200});
+  const policy=f.policy();
   await f.create().close({id:'a'});
-  assert.equal(f.service().etag,etag);
-  assert.equal((await f.store.read()).record.id,'b');
+  await assert.rejects(f.create().open({...f.plan,openEtag}),/OPEN_FENCED/);
+  assert.deepEqual(f.policy(),policy);
+});
+
+test('failed closure state write prevents IAM mutation',async()=>{
+  const f=await fixture();
+  const policy=f.policy();
+  f.store.replace=async()=>{throw Error('storage');};
+  await assert.rejects(f.create().close({id:'a'}),/storage/);
+  assert.deepEqual(f.policy(),policy);
 });

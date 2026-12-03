@@ -43,6 +43,7 @@ export function createWindowController({verifyToken, readRole, store, closer, in
 
       // An ambiguous or expired window retains its reservation until closure is verified.
       if (record && (record.state !== 'closed' || timestamp < record.nextOpen)) return {status: 409};
+      if (ingress.canOpen !== true) return {status: 503};
       const target = await ingress.read(gateway);
       if (target.public !== false || !target.uid || !target.etag) return {status: 503};
       const plan = {
@@ -54,10 +55,12 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       try {
         await closer.arm(plan);
         if (!await closer.confirm(plan) || now() >= plan.deadline - minute) throw Error('closure');
+        const openEtag = await ingress.prepare(plan);
+        const opening = {...plan, state:'opening', openEtag};
         const pending = await store.read();
         if (pending.record?.id !== plan.id || pending.record.state !== 'arming') throw Error('window');
         if (!await store.replace(pending.generation, {...plan, state: 'opening'})) throw Error('window');
-        await ingress.open(plan);
+        await ingress.open(opening);
         const opened = await store.read();
         if (opened.record?.id !== plan.id || opened.record.state !== 'opening' ||
             !await store.replace(opened.generation, {...plan, state: 'open'})) throw Error('window');
