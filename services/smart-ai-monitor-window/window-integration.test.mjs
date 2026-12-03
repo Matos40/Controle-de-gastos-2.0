@@ -69,3 +69,45 @@ test('default browser configuration sends nothing; unknown origin and extra fiel
   assert.equal((await f.handle(request(origin,{action:'open',uid:'other'}))).status,400);
   assert.deepEqual(f.events,[]);
 });
+
+test('HTTP entry denies a missing bearer before running the controller',async()=>{
+  const handle=createWindowHttpHandler({control:()=>assert.fail('controller invoked without a session')});
+  const response=await handle(new Request(endpoint,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'open'})}));
+  assert.equal(response.status,401);
+});
+
+test('concurrent browser opens arm the Scheduler once and a duplicate cannot reopen',async()=>{
+  const f=setup();
+  const responses=await Promise.all([f.client('open'),f.client('open')]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+  assert.equal(f.events.filter(event=>event==='arm').length,1);
+  assert.equal(f.events.filter(event=>event==='open').length,1);
+});
+
+test('a delayed Scheduler confirmation cannot open after expiry',async()=>{
+  const events=[];
+  let clock=now,record=null,generation=0;
+  const store={
+    read:async()=>({generation,record}),
+    replace:async(expected,next)=>{
+      if(expected!==generation)return false;
+      record=next;generation++;return true;
+    }
+  };
+  const control=createWindowController({
+    now:()=>clock,store,
+    verifyToken:async()=>({uid:'test',aud:'raytech-cg-producao',iss:'https://securetoken.google.com/raytech-cg-producao',auth_time:now/1000}),
+    readRole:async()=> 'owner',
+    closer:{arm:async plan=>{clock=plan.deadline;},confirm:async()=>true,
+      close:async()=>{events.push('closed');record={...record,state:'closed'};}},
+    ingress:{canOpen:true,read:async()=>({uid:'gateway',etag:'initial',public:false}),
+      prepare:async()=>assert.fail('prepare after deadline'),open:async()=>assert.fail('open after deadline')}
+  });
+  const handle=createWindowHttpHandler({control});
+  const response=await handle(new Request(endpoint,{method:'POST',
+    headers:{Origin:origin,Authorization:'Bearer fixture.jwt','Content-Type':'application/json'},
+    body:JSON.stringify({action:'open'})}));
+  assert.equal(response.status,503);
+  assert.deepEqual(events,['closed']);
+});
