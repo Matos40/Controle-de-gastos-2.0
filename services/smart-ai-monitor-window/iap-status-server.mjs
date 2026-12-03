@@ -23,6 +23,8 @@ if(origin){
   const auth=getAuth(initializeApp({projectId:project},'window-owner-trial'));
   const iap=new OAuth2Client();
   const adc=new GoogleAuth({scopes:['https://www.googleapis.com/auth/devstorage.read_only']});
+  const schedulerJob=env.RAYTECH_SCHEDULER_READ_TRIAL;
+  const platform=new GoogleAuth({scopes:['https://www.googleapis.com/auth/cloud-platform']});
   const store=createWindowStore(async (uri,options)=>{
     if(options?.method)throw Error('READ_ONLY_RUNTIME');
     const client=await adc.getClient();
@@ -58,7 +60,29 @@ if(origin){
     },
     readState:async()=>{
       const {record}=await store.read();
-      return !record||record.state==='closed'?'protected':'unavailable';
+      if(!schedulerJob)return !record||record.state==='closed'?'protected':'unavailable';
+      if(!/^projects\/raytech-3d\/locations\/us-central1\/jobs\/monitor-owner-read-[a-f0-9]{12}$/.test(schedulerJob)||
+        !record||record.job!==schedulerJob||record.state!=='arming'||record.deadline<=Date.now())
+        return 'unavailable';
+      const client=await platform.getClient();
+      const {data:job}=await client.request({url:'https://cloudscheduler.googleapis.com/v1/'+schedulerJob,timeout:3500});
+      const target=job.httpTarget;
+      const deadline=new Date(record.deadline);
+      const schedule=`${deadline.getUTCMinutes()} ${deadline.getUTCHours()} ${deadline.getUTCDate()} ${deadline.getUTCMonth()+1} *`;
+      if(job.name!==schedulerJob||job.state!=='ENABLED'||job.timeZone!=='Etc/UTC'||job.schedule!==schedule||
+        target?.uri!==record.closerOrigin+'/internal/close-window'||target?.httpMethod!=='POST'||
+        target.oidcToken?.serviceAccountEmail!=='raytech-mon-prod-trial-stop@raytech-3d.iam.gserviceaccount.com'||
+        target.oidcToken?.audience!==record.closerOrigin||
+        Buffer.from(target.body??'','base64').toString()!==JSON.stringify({id:record.id}))
+        return 'unavailable';
+      const {data:effective}=await client.request({
+        url:'https://cloudresourcemanager.googleapis.com/v1/projects/raytech-3d:testIamPermissions',
+        method:'POST',timeout:3500,data:{permissions:['cloudscheduler.jobs.get','cloudscheduler.jobs.create',
+          'cloudscheduler.jobs.update','cloudscheduler.jobs.delete','cloudscheduler.jobs.run']}
+      });
+      if(JSON.stringify(effective.permissions)!=='["cloudscheduler.jobs.get"]')return 'unavailable';
+      console.info(JSON.stringify({event:'scheduler_read_trial',get:200,mutationsAllowed:false}));
+      return 'scheduler_confirmed';
     }
   });
 }

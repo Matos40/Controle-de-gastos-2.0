@@ -16,7 +16,7 @@ try{
   };
   const consult=async opening=>{
     setBusy(true);
-    status.textContent='Aguardando autenticaÃ§Ã£o.';
+    status.textContent='Aguardando autenticaÃƒÂ§ÃƒÂ£o.';
     let stage='Firebase';
     try{
       const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
@@ -25,16 +25,16 @@ try{
       const result=await fetch(opening?'/api/window-open':'/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
         credentials:'same-origin',headers:{'X-Raytech-Firebase-Authorization':'Bearer '+token}});
       if(result.headers.get('x-goog-iap-generated-response')){
-        status.textContent='SessÃ£o IAP indisponÃ­vel Â· HTTP '+result.status+'.';
+        status.textContent='SessÃƒÂ£o IAP indisponÃƒÂ­vel Ã‚Â· HTTP '+result.status+'.';
         return;
       }
       status.textContent=result.ok&&(await result.json()).state==='protected'
-        ?'HTTP 200 Â· Monitor protegido. Abertura desativada.'
-        :'Acesso indisponÃ­vel Â· HTTP '+result.status+'.';
+        ?'HTTP 200 Ã‚Â· Monitor protegido. Abertura desativada.'
+        :'Acesso indisponÃƒÂ­vel Ã‚Â· HTTP '+result.status+'.';
     }catch{
       status.textContent=stage==='Firebase'
-        ?'NÃ£o foi possÃ­vel concluir o login Firebase.'
-        :'NÃ£o foi possÃ­vel consultar o estado. Reabra a pÃ¡gina pelo IAP.';
+        ?'NÃƒÂ£o foi possÃƒÂ­vel concluir o login Firebase.'
+        :'NÃƒÂ£o foi possÃƒÂ­vel consultar o estado. Reabra a pÃƒÂ¡gina pelo IAP.';
     }finally{
       await signOut(auth).catch(()=>{});
       setBusy(false);
@@ -44,5 +44,5 @@ try{
   button.addEventListener('click',()=>void consult(false));
   open?.addEventListener('click',()=>void consult(true));
 }catch{
-  status.textContent='ConfiguraÃ§Ã£o indisponÃ­vel.';
+  status.textContent='ConfiguraÃƒÂ§ÃƒÂ£o indisponÃƒÂ­vel.';
 }

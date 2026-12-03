@@ -18,7 +18,7 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
     try{iap=await verifyIap(assertion);}catch{return json({},401);}
     if(iap?.email!==ownerEmail)return json({},403);
     if(request.method==='GET'&&url.pathname==='/')return new Response(
-      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>Ensaio de acesso. A abertura de janelas estÃ¡ desativada.</p><button id="consult" disabled>Entrar com Google e verificar estado</button>'+(openWindow?'<button id="open" disabled>Abrir janela de ensaio</button>':'')+'<p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
+      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>Ensaio de acesso. A abertura de janelas estÃƒÂ¡ desativada.</p><button id="consult" disabled>Entrar com Google e verificar estado</button>'+(openWindow?'<button id="open" disabled>Abrir janela de ensaio</button>':'')+'<p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
       {headers:{...security,'Content-Type':'text/html; charset=utf-8'}});
     if(request.method==='GET'&&url.pathname==='/trial.mjs')return new Response(clientScript,
       {headers:{...security,'Content-Type':'text/javascript; charset=utf-8'}});
@@ -42,7 +42,7 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
         return json(result.status===200?{state:'open',deadline:result.deadline}:{},result.status);
       }
       const state=await readState();
-      return state==='protected'?json({state},200):json({},503);
+      return ['protected','scheduler_confirmed'].includes(state)?json({state},200):json({},503);
     }catch{return json({},503);}
   };
 }
