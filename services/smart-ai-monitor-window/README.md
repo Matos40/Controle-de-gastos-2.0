@@ -9,3 +9,11 @@ O encerramento remove o vínculo exato da janela e substitui seu marcador por ou
 O adaptador permite apenas uma identidade de teste fixa e exige configuração explícita mesmo para essa identidade. Ele não implementa abertura pública. Uma prova com marcadores inativos demonstra a concorrência da política sem conceder acesso. Ela não comprova o Scheduler e o armazenamento realizando juntos um encerramento efetivo.
 
 Antes do primeiro ensaio real, conecte o adaptador a um runtime independente com estado durável, Scheduler autenticado e identidade restrita a getIamPolicy e setIamPolicy no gateway, além da leitura necessária do serviço. Valide o encerramento automático e a recuperação sem o processo de abertura ativo. A janela real requer autorização posterior. O Monitor, sua suspensão e sua cota permanecem independentes desse controlador.
+
+## Runtime de encerramento
+
+O Dockerfile inclui somente o servidor de encerramento e seus módulos. O serviço dedicado deve iniciar com RAYTECH_MONITOR_CLOSER=enabled, autenticação IAM obrigatória, mínimo zero e máximo um. O Scheduler envia POST /internal/close-window via OIDC com audiência da URL base e identidade sem chave com roles/run.invoker somente nesse serviço. O corpo contém somente o ID da janela.
+
+O runtime usa credenciais do workload em memória. Limite getIamPolicy, setIamPolicy e leitura do serviço ao gateway exato. Restrinja acesso de objetos no bucket privado existente a control/on-demand-window-v1.json, com get, create e delete para sobrescrita condicional, sem acesso ao objeto de cota. O armazenamento lê a geração exata e escreve com ifGenerationMatch. Vincular o Scheduler exige actAs somente na conta usada para invocação. Nenhuma dessas concessões faz parte do commit.
+
+O job temporário tem custo de aproximadamente US$ 0,003 por dia faturável, antes da franquia. Serviço com cobrança por requisição, armazenamento do objeto, operações, logs, build e imagem são medidos separadamente. Remova o job, a imagem de prova se criada, o serviço temporário e os vínculos específicos após o ensaio.

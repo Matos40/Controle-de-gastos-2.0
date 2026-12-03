@@ -36,7 +36,8 @@ export function createGatewayLifecycle({store, iam, now = Date.now, privateProof
   async function read(resource) {
     if (resource !== gateway) throw Error('INVALID_RESOURCE');
     const service = await iam.readService(gateway);
-    const policy = await iam.getIamPolicy(gateway);
+    const response = await iam.getIamPolicy(gateway);
+    const policy = {...response, bindings:response.bindings ?? []};
     if (service.name !== gateway || !service.uid || service.invokerIamDisabled === true ||
         !policy.etag || !Array.isArray(policy.bindings) || isPublic(policy)) {
       throw Error('UNVERIFIED_GATEWAY');
