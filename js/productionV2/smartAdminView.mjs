@@ -274,18 +274,77 @@ export function mountAdmin({api, role, uid}) {
         data.setAttribute('aria-live','polite');
         consumption.append(navigation,data);
         let offset=0,query=0;
+        const windowStatus=el('p','Monitor protegido.');
+        windowStatus.setAttribute('aria-live','polite');
+        const openWindow=el('button','Abrir janela de consulta','admin-action');
+        const queryWindow=el('button','Consultar histórico','admin-action');
+        const closeWindow=el('button','Encerrar janela','admin-action');
+        for(const control of [openWindow,queryWindow,closeWindow]) control.type='button';
+        if(api.monitorWindow){
+          const controls=el('div','','raytech-monitor-paging');
+          controls.append(openWindow,queryWindow,closeWindow);
+          consumption.prepend(windowStatus,controls);
+        }
+        let deadline=0,windowBusy=false,windowTimer;
+        const showWindow=(message='Monitor protegido.')=>{
+          clearTimeout(windowTimer);
+          const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+          if(remaining) windowStatus.textContent=`Janela aberta · ${remaining} s restantes`;
+          else windowStatus.textContent=deadline?'Janela expirada.':message;
+          openWindow.disabled=windowBusy||remaining>0;
+          queryWindow.disabled=closeWindow.disabled=windowBusy||remaining===0;
+          if(remaining&&monitor.open)windowTimer=setTimeout(()=>showWindow(message),1000);
+        };
+        const changeWindow=async action=>{
+          if(windowBusy)return;
+          windowBusy=true;
+          showWindow();
+          let message='Monitor protegido.';
+          try{
+            const result=await api.monitorWindow(action);
+            if(epoch!==serial)return;
+            deadline=result.state==='open'?result.deadline:0;
+            if(result.status===401||result.status===403)message='Acesso negado. Confirme sua sessão Owner.';
+            else if(result.status===409)message='Já existe uma janela ou o intervalo mínimo ainda está ativo.';
+            else if(result.state==='expired')message='Janela expirada.';
+            else if(result.status!==200||['arming','opening','closing'].includes(result.state))message='Janela indisponível.';
+          }catch{
+            deadline=0;
+            message='Não foi possível confirmar o estado da janela.';
+          }finally{
+            windowBusy=false;
+            if(epoch===serial)showWindow(message);
+          }
+        };
+        if(api.monitorWindow){
+          openWindow.addEventListener('click',()=>void changeWindow('open'));
+          queryWindow.addEventListener('click',()=>void loadPage());
+          closeWindow.addEventListener('click',()=>void changeWindow('close'));
+          showWindow();
+        }
         const loadPage=async()=>{
+          if(api.monitorWindow&&Date.now()>=deadline)return;
+          const period=month.value;
+          if(!period)return;
           const id=++query;
           const clients=accounts.slice(offset,offset+20);
           previous.disabled=next.disabled=true;
           pageRows.clear();
           render();
-          data.replaceChildren(el('p','Consultando consumo registrado.'));
+          data.replaceChildren(el('p','Carregando histórico de consumo…'));
           try {
-            const page=await api.monitorPage(month.value,clients.map(account=>account.uid));
+            const page=await api.monitorPage(period,clients.map(account=>account.uid));
             if(epoch!==serial||query!==id||!monitor.open)return;
             if(page.denied){
               data.replaceChildren(el('p','Acesso ao histórico negado. Confira sua sessão e a permissão Owner/Admin.'));
+              return;
+            }
+            if(page.disabled){
+              data.replaceChildren(el('p','Consulta de consumo desativada.'));
+              return;
+            }
+            if(page.connectionError){
+              data.replaceChildren(el('p','Erro de conexão ao consultar o histórico. Tente novamente.'));
               return;
             }
             if(page.suspended){
@@ -344,7 +403,15 @@ export function mountAdmin({api, role, uid}) {
             }
           }
         };
-        monitor.addEventListener('toggle',()=>{if(monitor.open)void loadPage();else ++query;});
+        monitor.addEventListener('toggle',()=>{
+          if(monitor.open){
+            if(api.monitorWindow)void changeWindow('status');
+            else void loadPage();
+          }else{
+            ++query;
+            clearTimeout(windowTimer);
+          }
+        });
         month.addEventListener('change',()=>{offset=0;if(monitor.open)void loadPage();else{pageRows.clear();render();}});
         previous.addEventListener('click',()=>{offset=Math.max(0,offset-20);void loadPage();});
         next.addEventListener('click',()=>{offset+=20;void loadPage();});

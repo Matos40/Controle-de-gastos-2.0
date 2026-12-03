@@ -1,0 +1,12 @@
+# Janela sob demanda · preparação local
+
+O controlador é um módulo de orquestração, ainda sem endpoint público. Os controles do Smart Admin são renderizados apenas quando um adaptador monitorWindow for instalado. A configuração publicada continua desativada.
+
+## Contrato para ativação
+
+- O adaptador HTTP deve aceitar apenas status, open e close na origem oficial. Deve verificar o ID token Firebase de produção com revogação e consultar o papel efetivo do próprio UID. A abertura requer auth_time de até cinco minutos. A reautenticação no aplicativo deve usar o provedor Google existente.
+- Usar objeto de controle separado da cota, com escrita condicional por geração. O registro conserva o ID, estado, UID do recurso, prazo e cooldown de 30 minutos. Somente a confirmação independente de fechamento pode marcar closed. O registro e os logs de transição não devem conter tokens, documentos financeiros nem identificadores de clientes.
+- O agendador precisa ter destino fixo e releitura de configuração antes de abrir. O fluxo anterior atualiza seu etag de fechamento depois de expor o gateway. Para automação, a proteção pré-armada deve fechar a janela sem depender dessa atualização. O fechamento precisa confirmar o UID do serviço, a janela corrente e o estado privado por releitura, preservando outros recursos e impedindo que um disparo atrasado feche outra janela.
+- O adaptador de abertura deve usar etag, UID e prazo, com fencing efetivo contra abertura atrasada. O encerramento deve reconciliar uma mutação Cloud Run em andamento antes de liberar a reserva. Em ambiguidade, reter a reserva e manter o agendamento. Não plugar mutações de Cloud Run até comprovar essas propriedades.
+- O controlador só altera a exposição do gateway. A suspensão persistente e a cota do Monitor continuam independentes. A liberação temporária do Monitor para uma única consulta exige restauração verificada da suspensão. Programação por minuto e atraso operacional do Scheduler precisam ser considerados. Se o fechamento de rede não puder ter prazo estrito, a aplicação também precisa negar admissões pelo prazo persistido.
+- A solução precisa de runtime independente, identidade sem chave e permissões específicas para ler e atualizar o gateway e programar o fechamento. Ainda falta comprovar um local de execução existente, aprovado e independente, que implemente o protocolo acima sem novos custos fixos ou concessões amplas. A cota e o cooldown não limitam tráfego antes do runtime público.

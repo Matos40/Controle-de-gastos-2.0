@@ -4,7 +4,8 @@ const officialOrigin='https://matos40.github.io';
 
 export function createMonitorPage({enabled=monitorEnabled,origin,getSession,uid,transport=fetch}) {
   return async (period,uids)=>{
-    if(enabled!==true||origin!==officialOrigin)return {unavailable:true};
+    if(enabled!==true)return {disabled:true};
+    if(origin!==officialOrigin)return {denied:true};
     if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(period)||!Array.isArray(uids)||uids.length>20||
       uids.some(value=>typeof value!=='string'||!/^[-\w]{1,128}$/.test(value))||new Set(uids).size!==uids.length)
       return {unavailable:true};
@@ -26,7 +27,7 @@ export function createMonitorPage({enabled=monitorEnabled,origin,getSession,uid,
         return {unavailable:true};
       return page;
     } catch {
-      return getSession()===session?{unavailable:true}:{denied:true};
+      return getSession()===session?{connectionError:true}:{denied:true};
     }
   };
 }

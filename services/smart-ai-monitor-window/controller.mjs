@@ -1,0 +1,74 @@
+import {randomUUID} from 'node:crypto';
+
+export const gateway = 'projects/raytech-3d/locations/us-central1/services/raytech-monitor-production-gateway';
+const minute = 60_000;
+
+// The store must implement durable generation-based compare-and-swap.
+// The closer must remain effective across controller and gateway restarts.
+export function createWindowController({verifyToken, readRole, store, closer, ingress, now = Date.now}) {
+  return async function control({origin, token, action}) {
+    if (origin !== 'https://matos40.github.io' || !['status', 'open', 'close'].includes(action)) {
+      return {status: 403};
+    }
+    let session;
+    try {
+      session = await verifyToken(token, true);
+    } catch {
+      return {status: 401};
+    }
+    if (session?.aud !== 'raytech-cg-producao' ||
+        session.iss !== 'https://securetoken.google.com/raytech-cg-producao' || !session.uid) {
+      return {status: 401};
+    }
+    try {
+      if (await readRole(session.uid) !== 'owner') return {status: 403};
+      const timestamp = now();
+      if (action === 'open' && (!Number.isSafeInteger(session.auth_time) ||
+          timestamp - session.auth_time * 1000 > 5 * minute ||
+          session.auth_time * 1000 > timestamp)) return {status: 401};
+
+      const {generation, record} = await store.read();
+      if (action === 'status') {
+        if (!record) return {status: 200, state: 'protected'};
+        const state = record.deadline <= timestamp ? 'expired' : record.state;
+        return {status: 200, state, deadline: record.deadline};
+      }
+      if (action === 'close') {
+        if (!record || record.state === 'closed') return {status: 200, state: 'protected'};
+        const closed = {...record, state: 'closing'};
+        if (!await store.replace(generation, closed)) return {status: 409};
+        await closer.close(closed);
+        return {status: 200, state: 'protected'};
+      }
+
+      // An ambiguous or expired window retains its reservation until closure is verified.
+      if (record && (record.state !== 'closed' || timestamp < record.nextOpen)) return {status: 409};
+      const target = await ingress.read(gateway);
+      if (target.public !== false || !target.uid || !target.etag) return {status: 503};
+      const plan = {
+        id: randomUUID(), state: 'arming', resource: gateway, uid: target.uid,
+        etag: target.etag, deadline: Math.floor((timestamp + 10 * minute) / minute) * minute,
+        nextOpen: timestamp + 30 * minute
+      };
+      if (!await store.replace(generation, plan)) return {status: 409};
+      try {
+        await closer.arm(plan);
+        if (!await closer.confirm(plan) || now() >= plan.deadline - minute) throw Error('closure');
+        const pending = await store.read();
+        if (pending.record?.id !== plan.id || pending.record.state !== 'arming') throw Error('window');
+        if (!await store.replace(pending.generation, {...plan, state: 'opening'})) throw Error('window');
+        await ingress.open(plan);
+        const opened = await store.read();
+        if (opened.record?.id !== plan.id || opened.record.state !== 'opening' ||
+            !await store.replace(opened.generation, {...plan, state: 'open'})) throw Error('window');
+        return {status: 200, state: 'open', deadline: plan.deadline};
+      } catch {
+        // Preserve the reservation and scheduled closure if immediate recovery fails.
+        await closer.close(plan);
+        return {status: 503};
+      }
+    } catch {
+      return {status: 503};
+    }
+  };
+}
