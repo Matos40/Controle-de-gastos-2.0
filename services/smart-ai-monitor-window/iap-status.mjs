@@ -6,7 +6,7 @@ const security = {
   'Content-Security-Policy':"default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://raytech-cg-producao.firebaseapp.com; frame-src https://raytech-cg-producao.firebaseapp.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 };
 
-export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFirebase,readRole,readState,clientScript,firebase,now=Date.now}) {
+export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFirebase,readRole,readState,openWindow,clientScript,firebase,now=Date.now}) {
   const json=(value,status)=>Response.json(value,{status,headers:security});
   return async request=>{
     const url = new URL(request.url);
@@ -18,12 +18,13 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
     try{iap=await verifyIap(assertion);}catch{return json({},401);}
     if(iap?.email!==ownerEmail)return json({},403);
     if(request.method==='GET'&&url.pathname==='/')return new Response(
-      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>Ensaio de acesso. A abertura de janelas está desativada.</p><button id="consult" disabled>Entrar com Google e verificar estado</button><p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
+      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>Ensaio de acesso. A abertura de janelas estÃ¡ desativada.</p><button id="consult" disabled>Entrar com Google e verificar estado</button>'+(openWindow?'<button id="open" disabled>Abrir janela de ensaio</button>':'')+'<p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
       {headers:{...security,'Content-Type':'text/html; charset=utf-8'}});
     if(request.method==='GET'&&url.pathname==='/trial.mjs')return new Response(clientScript,
       {headers:{...security,'Content-Type':'text/javascript; charset=utf-8'}});
     if(request.method==='GET'&&url.pathname==='/firebase.json')return json(firebase,200);
-    if(request.method!=='POST'||url.pathname!=='/api/window-status')return json({},404);
+    const opening=url.pathname==='/api/window-open';
+    if(request.method!=='POST'||(url.pathname!=='/api/window-status'&&(!opening||!openWindow)))return json({},404);
     if(request.headers.get('origin')!==origin)return json({},403);
     const token=/^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('x-raytech-firebase-authorization')||'')?.[1];
     if(!token)return json({},401);
@@ -36,6 +37,10 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
       session.auth_time*1000>now()||now()-session.auth_time*1000>300_000)return json({},401);
     try{
       if(await readRole(token,session.uid)!=='owner')return json({},403);
+      if(opening){
+        const result=await openWindow({session,token});
+        return json(result.status===200?{state:'open',deadline:result.deadline}:{},result.status);
+      }
       const state=await readState();
       return state==='protected'?json({state},200):json({},503);
     }catch{return json({},503);}

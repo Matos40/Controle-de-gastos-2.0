@@ -6,10 +6,10 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow}={}){
   const events=[];
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>600000,
+    origin,ownerEmail:owner,now:()=>600000,openWindow,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -63,4 +63,22 @@ test('page permits the Google API popup loader and separates Firebase credential
   const wrong=await f.call({'X-Raytech-Firebase-Authorization':'',Authorization:'Bearer firebase-test'});
   assert.equal(wrong.status,401);
   assert.deepEqual(f.events,[]);
+});
+
+test('opening action reaches only a freshly authenticated Owner and never returns a token',async()=>{
+  let openings=0;
+  const openWindow=async ({session})=>{
+    assert.equal(session.uid,'fixture');openings++;
+    return {status:200,deadline:900000,token:'must-not-return'};
+  };
+  for(const options of [{role:'admin'},{revoked:true},{age:301}]){
+    const f=fixture({...options,openWindow});
+    assert.ok([401,403].includes((await f.call({},'POST','/api/window-open')).status));
+  }
+  assert.equal(openings,0);
+  const f=fixture({openWindow});
+  const response=await f.call({},'POST','/api/window-open');
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{state:'open',deadline:900000});
+  assert.equal(openings,1);
 });

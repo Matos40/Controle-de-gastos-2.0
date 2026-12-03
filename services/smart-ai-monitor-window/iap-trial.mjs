@@ -3,39 +3,46 @@ import {initializeAuth,inMemoryPersistence,browserPopupRedirectResolver,GoogleAu
 
 const button=document.querySelector('#consult');
 const status=document.querySelector('#status');
+const open=document.querySelector('#open');
 try{
   const response=await fetch('/firebase.json',{cache:'no-store',redirect:'error'});
   if(!response.ok)throw Error();
   const config=await response.json();
   if(config.projectId!=='raytech-cg-producao'||config.authDomain!=='raytech-cg-producao.firebaseapp.com')throw Error();
   const auth=initializeAuth(initializeApp(config),{persistence:inMemoryPersistence,popupRedirectResolver:browserPopupRedirectResolver});
-  button.disabled=false;
-  button.addEventListener('click',async()=>{
-    button.disabled=true;
-    status.textContent='Aguardando autenticação.';
+  const setBusy=busy=>{
+    button.disabled=busy;
+    if(open)open.disabled=busy;
+  };
+  const consult=async opening=>{
+    setBusy(true);
+    status.textContent='Aguardando autenticaÃ§Ã£o.';
     let stage='Firebase';
     try{
       const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
       const token=await user.getIdToken();
       stage='consulta';
-      const result=await fetch('/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
+      const result=await fetch(opening?'/api/window-open':'/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
         credentials:'same-origin',headers:{'X-Raytech-Firebase-Authorization':'Bearer '+token}});
       if(result.headers.get('x-goog-iap-generated-response')){
-        status.textContent='Sessão IAP indisponível · HTTP '+result.status+'.';
+        status.textContent='SessÃ£o IAP indisponÃ­vel Â· HTTP '+result.status+'.';
         return;
       }
       status.textContent=result.ok&&(await result.json()).state==='protected'
-        ?'HTTP 200 · Monitor protegido. Abertura desativada.'
-        :'Acesso indisponível · HTTP '+result.status+'.';
+        ?'HTTP 200 Â· Monitor protegido. Abertura desativada.'
+        :'Acesso indisponÃ­vel Â· HTTP '+result.status+'.';
     }catch{
       status.textContent=stage==='Firebase'
-        ?'Não foi possível concluir o login Firebase.'
-        :'Não foi possível consultar o estado. Reabra a página pelo IAP.';
+        ?'NÃ£o foi possÃ­vel concluir o login Firebase.'
+        :'NÃ£o foi possÃ­vel consultar o estado. Reabra a pÃ¡gina pelo IAP.';
     }finally{
       await signOut(auth).catch(()=>{});
-      button.disabled=false;
+      setBusy(false);
     }
-  });
+  };
+  setBusy(false);
+  button.addEventListener('click',()=>void consult(false));
+  open?.addEventListener('click',()=>void consult(true));
 }catch{
-  status.textContent='Configuração indisponível.';
+  status.textContent='ConfiguraÃ§Ã£o indisponÃ­vel.';
 }
