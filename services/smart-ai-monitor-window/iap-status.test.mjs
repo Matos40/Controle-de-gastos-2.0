@@ -26,7 +26,7 @@ function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,a
     readState:async()=>{events.push('state');return 'protected';}
   });
   const call=(headers={},method='POST',path='/api/window-status')=>handle(new Request(origin+path,{
-    method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test',Authorization:'Bearer firebase-test',...headers}
+    method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers}
   }));
   return {call,events};
 }
@@ -53,5 +53,14 @@ test('rejects revoked, stale, non-Owner, and inconsistent identities',async()=>{
 test('status trial has no opening operation',async()=>{
   const f=fixture();
   assert.equal((await f.call({},'POST','/api/monitorWindow')).status,404);
+  assert.deepEqual(f.events,[]);
+});
+
+test('page permits the Google API popup loader and separates Firebase credentials from IAP',async()=>{
+  const f=fixture();
+  const page=await f.call({},'GET','/');
+  assert.match(page.headers.get('content-security-policy'),/script-src 'self' https:\/\/www\.gstatic\.com https:\/\/apis\.google\.com;/);
+  const wrong=await f.call({'X-Raytech-Firebase-Authorization':'',Authorization:'Bearer firebase-test'});
+  assert.equal(wrong.status,401);
   assert.deepEqual(f.events,[]);
 });

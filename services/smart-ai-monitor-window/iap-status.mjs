@@ -3,7 +3,7 @@ const security = {
   'Cache-Control':'no-store',
   'Referrer-Policy':'no-referrer',
   'X-Content-Type-Options':'nosniff',
-  'Content-Security-Policy':"default-src 'none'; script-src 'self' https://www.gstatic.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://raytech-cg-producao.firebaseapp.com; frame-src https://raytech-cg-producao.firebaseapp.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  'Content-Security-Policy':"default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://raytech-cg-producao.firebaseapp.com; frame-src https://raytech-cg-producao.firebaseapp.com; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 };
 
 export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFirebase,readRole,readState,clientScript,firebase,now=Date.now}) {
@@ -25,7 +25,7 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
     if(request.method==='GET'&&url.pathname==='/firebase.json')return json(firebase,200);
     if(request.method!=='POST'||url.pathname!=='/api/window-status')return json({},404);
     if(request.headers.get('origin')!==origin)return json({},403);
-    const token=/^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('authorization')||'')?.[1];
+    const token=/^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(request.headers.get('x-raytech-firebase-authorization')||'')?.[1];
     if(!token)return json({},401);
     let session;
     try{session=await verifyFirebase(token,true);}catch{return json({},401);}

@@ -13,16 +13,24 @@ try{
   button.addEventListener('click',async()=>{
     button.disabled=true;
     status.textContent='Aguardando autenticação.';
+    let stage='Firebase';
     try{
       const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
       const token=await user.getIdToken();
+      stage='consulta';
       const result=await fetch('/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
-        headers:{Authorization:'Bearer '+token}});
+        credentials:'same-origin',headers:{'X-Raytech-Firebase-Authorization':'Bearer '+token}});
+      if(result.headers.get('x-goog-iap-generated-response')){
+        status.textContent='Sessão IAP indisponível · HTTP '+result.status+'.';
+        return;
+      }
       status.textContent=result.ok&&(await result.json()).state==='protected'
         ?'HTTP 200 · Monitor protegido. Abertura desativada.'
         :'Acesso indisponível · HTTP '+result.status+'.';
     }catch{
-      status.textContent='Não foi possível verificar a sessão.';
+      status.textContent=stage==='Firebase'
+        ?'Não foi possível concluir o login Firebase.'
+        :'Não foi possível consultar o estado. Reabra a página pelo IAP.';
     }finally{
       await signOut(auth).catch(()=>{});
       button.disabled=false;
