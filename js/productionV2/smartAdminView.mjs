@@ -288,6 +288,10 @@ export function mountAdmin({api, role, uid}) {
               data.replaceChildren(el('p','Acesso ao histórico negado. Confira sua sessão e a permissão Owner/Admin.'));
               return;
             }
+            if(page.suspended){
+              data.replaceChildren(el('p','Consulta de consumo suspensa.'));
+              return;
+            }
             if(page.unavailable){
               data.replaceChildren(el('p','Consulta de consumo indisponível.'));
               return;
