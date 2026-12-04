@@ -89,14 +89,6 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
       });
       res.end(body===undefined?undefined:JSON.stringify(body));
     };
-    if(enabled&&!windowOpen())return send(410,{error:'TRIAL_CLOSED'});
-    if(enabled&&req.method==='POST'){
-      let admission;
-      try{admission=await admitPost?.();}catch{}
-      if(admission==='closed')return send(410,{error:'TRIAL_CLOSED'});
-      if(admission==='exhausted')return send(429,{error:'TRIAL_QUOTA_EXHAUSTED'});
-      if(admission!=='admitted')return send(503,{error:'TRIAL_QUOTA_UNAVAILABLE'});
-    }
     if(req.url!==endpoint||!enabled)return send(404,{error:'NOT_FOUND'});
     if(origin!==browserOrigin)return send(403,{error:'ACCESS_DENIED'});
     if(req.method==='OPTIONS'){
@@ -136,6 +128,13 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
         input.period>new Date().toISOString().slice(0,7)||
         !Array.isArray(input.uids)||input.uids.length>20||new Set(input.uids).size!==input.uids.length||
         !input.uids.every(uid=>typeof uid==='string'&&uidPattern.test(uid)))return send(400,{error:'INVALID_QUERY'});
+      // Reserve only after the caller, query, window, and persistent suspension are valid.
+      if(!windowOpen())return send(410,{error:'TRIAL_CLOSED'});
+      let admission;
+      try{admission=await admitPost?.();}catch{}
+      if(admission==='closed')return send(410,{error:'TRIAL_CLOSED'});
+      if(admission==='exhausted')return send(429,{error:'TRIAL_QUOTA_EXHAUSTED'});
+      if(admission!=='admitted')return send(503,{error:'TRIAL_QUOTA_UNAVAILABLE'});
       return send(200,await readMetrics(input.period,input.uids));
     }catch{
       return send(503,{error:'METRICS_UNAVAILABLE'});

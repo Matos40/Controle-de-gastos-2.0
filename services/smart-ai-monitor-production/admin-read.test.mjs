@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Readable} from 'node:stream';
 import {authProject,officialOrigin,endpoint,metricTarget,createHandler,createProductionReader,readOperator,trialBrowserOrigin} from './admin-read.mjs';
+import {createContinuousAdmission} from './continuous-quota.mjs';
 
 const period='2026-11';
 const claims={aud:authProject,iss:'https://securetoken.google.com/'+authProject,sub:'actor',uid:'actor',email_verified:true,
@@ -18,9 +19,9 @@ async function call(handler,{body=input,hdr=headers,method='POST',url=endpoint}=
 
 test('denies disabled, unrelated routes, origins and unauthenticated requests without querying',async()=>{
   const fail=()=>assert.fail('unexpected call');
-  const deps={verifyToken:fail,authorize:fail,readMetrics:fail};
+  const deps={verifyToken:fail,authorize:fail,readMetrics:fail,admitPost:fail};
   assert.equal((await call(createHandler(deps))).status,404);
-  const handler=createHandler({...deps,enabled:true,admitPost:async()=>'admitted'});
+  const handler=createHandler({...deps,enabled:true});
   assert.equal((await call(handler,{url:'/api/workspaceReadInvoice'})).status,404);
   assert.equal((await call(handler,{hdr:{...headers,origin:'https://raytech-cg-homologacao.web.app'}})).status,403);
   assert.equal((await call(handler,{hdr:{origin:officialOrigin}})).status,401);
@@ -37,7 +38,7 @@ test('temporary browser origin replaces the default and still requires authentic
   assert.equal(trialBrowserOrigin(),officialOrigin);
   for(const invalid of ['*','http://monitor-test.example',origin+'/','https://user@monitor-test.example'])
     assert.throws(()=>trialBrowserOrigin(invalid));
-  const handler=createHandler({enabled:true,browserOrigin:origin,admitPost:async()=>'admitted',
+  const handler=createHandler({enabled:true,browserOrigin:origin,admitPost:()=>assert.fail('unauthenticated request consumed quota'),
     readMetrics:()=>assert.fail('unauthenticated metrics read')});
   const preflight={'access-control-request-method':'POST','access-control-request-headers':'authorization, content-type'};
   const allowed=await call(handler,{method:'OPTIONS',hdr:{...preflight,origin}});
@@ -51,7 +52,7 @@ test('requires revocation check, production issuer, verified Google session and 
   const fail=()=>assert.fail('metrics or entitlement called');
   for(const candidate of [null,{...claims,aud:'raytech-cg-homologacao',iss:'https://securetoken.google.com/raytech-cg-homologacao'},
     {...claims,sub:'other'},{...claims,email_verified:false},{...claims,firebase:{sign_in_provider:'password'}}]){
-    const result=await call(createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async (token,revocation)=>{
+    const result=await call(createHandler({enabled:true,admitPost:fail,verifyToken:async (token,revocation)=>{
       assert.equal(token,'fake.jwt');assert.equal(revocation,true);
       if(!candidate)throw Error('revoked');return candidate;
     },authorize:fail,readMetrics:fail}));
@@ -61,8 +62,9 @@ test('requires revocation check, production issuer, verified Google session and 
 
 test('authenticates caller on the server and rejects client authority and unbounded selectors',async()=>{
   let reads=0;
+  let admissions=0;
   let permitted=false;
-  const handler=createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async()=>claims,authorize:async (token,uid)=>{
+  const handler=createHandler({enabled:true,admitPost:async()=>{admissions++;return 'admitted';},verifyToken:async()=>claims,authorize:async (token,uid)=>{
     assert.equal(token,'fake.jwt');assert.equal(uid,'actor');return permitted;
   },readMetrics:async (month,uids)=>{
     reads++;
@@ -70,12 +72,74 @@ test('authenticates caller on the server and rejects client authority and unboun
     return {state:'absent',scope:'admin'};
   }});
   assert.equal((await call(handler,{hdr:{...headers,'x-raytech-role':'owner'}})).status,403);
+  assert.equal(admissions,0);
   permitted=true;
   for(const body of [{...input,role:'owner'},{...input,project:'raytech-cg-homologacao'},
     {...input,uids:['../../default']},{...input,uids:['dupe','dupe']},{...input,uids:Array(21).fill('fixture-a')}]){
     assert.equal((await call(handler,{body})).status,400);
   }
+  assert.equal(admissions,0);
   assert.equal((await call(handler)).status,200);
+  assert.equal(admissions,1);
+  assert.equal(reads,1);
+});
+
+test('invalid, suspended and out-of-window requests do not reserve a persistent admission',async()=>{
+  let used=0,admissionCalls=0,suspended=true;
+  const fail=()=>assert.fail('unexpected authorization or metrics call');
+  const admission=async()=>{
+    admissionCalls++;
+    if(suspended)return 'closed';
+    used++;
+    return 'admitted';
+  };
+  const handler=createHandler({enabled:true,admitPost:admission,windowOpen:()=>true,
+    verifyToken:async()=>claims,authorize:async()=>false,readMetrics:fail});
+  assert.equal((await call(handler,{hdr:{...headers,origin:'https://untrusted.example'}})).status,403);
+  assert.equal((await call(handler,{method:'OPTIONS',hdr:{origin:officialOrigin,
+    'access-control-request-method':'POST','access-control-request-headers':'authorization, content-type'}})).status,204);
+  assert.equal((await call(handler,{hdr:{origin:officialOrigin}})).status,401);
+  assert.equal(admissionCalls,0);
+  assert.equal(used,0);
+
+  const malformed=createHandler({enabled:true,admitPost:admission,verifyToken:async()=>claims,
+    authorize:async()=>true,readMetrics:fail});
+  assert.equal((await call(malformed,{body:{...input,extra:true}})).status,400);
+  assert.equal(admissionCalls,0);
+  assert.equal(used,0);
+
+  const expired=createHandler({enabled:true,windowOpen:()=>false,admitPost:async()=>{
+    admissionCalls++;return 'admitted';
+  },verifyToken:async()=>claims,authorize:async()=>true,readMetrics:fail});
+  assert.equal((await call(expired)).status,410);
+  assert.equal(admissionCalls,0);
+
+  const closed=createHandler({enabled:true,admitPost:admission,verifyToken:async()=>claims,
+    authorize:async()=>true,readMetrics:fail});
+  assert.equal((await call(closed)).status,410);
+  assert.equal(admissionCalls,1);
+  assert.equal(used,0);
+});
+
+test('separate handler instances share a one-post persistent ceiling',async()=>{
+  let value={period:'2026-12',enabled:true,used:0};
+  let generation=1;
+  const store={
+    read:async()=>({value:{...value},version:String(generation)}),
+    replace:async(next,version)=>{
+      if(version!==String(generation))return false;
+      value={...next};generation++;return true;
+    },
+  };
+  let reads=0;
+  const make=()=>createHandler({enabled:true,
+    admitPost:createContinuousAdmission({maxPosts:1,store,clock:()=>Date.parse('2026-12-04T12:00:00Z')}),
+    verifyToken:async()=>claims,authorize:async()=>true,
+    readMetrics:async()=>{reads++;return {state:'absent',scope:'admin'};},
+  });
+  const results=await Promise.all([call(make()),call(make())]);
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,429]);
+  assert.equal(value.used,1);
   assert.equal(reads,1);
 });
 
@@ -136,7 +200,11 @@ test('backend failures are sanitized and concurrency is bounded',async()=>{
   const ready=new Promise(resolve=>{unblock=resolve;});
   let entered;
   const inRead=new Promise(resolve=>{entered=resolve;});
-  const handler=createHandler({enabled:true,admitPost:async()=>'admitted',verifyToken:async()=>claims,authorize:async()=>true,
+  let admitted=0;
+  const handler=createHandler({enabled:true,admitPost:async()=>{
+    if(admitted>=1)return 'exhausted';
+    admitted++;return 'admitted';
+  },verifyToken:async()=>claims,authorize:async()=>true,
     readMetrics:async()=>{entered();await ready;throw Error('synthetic sensitive detail');}});
   const first=call(handler);
   await inRead;
@@ -145,4 +213,7 @@ test('backend failures are sanitized and concurrency is bounded',async()=>{
   const result=await first;
   assert.equal(result.status,503);
   assert.deepEqual(result.body,{error:'METRICS_UNAVAILABLE'});
+  assert.equal(admitted,1);
+  assert.equal((await call(handler)).status,429);
+  assert.equal(admitted,1);
 });

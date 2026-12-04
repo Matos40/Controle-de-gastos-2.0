@@ -23,6 +23,15 @@ test('independent instances share the persistent monthly ceiling',async()=>{
   assert.equal((await store.read()).value.used,2);
 });
 
+test('restoring the monthly ceiling does not reset or refund persistent usage',async()=>{
+  const store=state();
+  const onePost=createContinuousAdmission({store,maxPosts:1,clock:()=>now});
+  assert.equal(await onePost(),'admitted');
+  assert.equal((await store.read()).value.used,1);
+  createContinuousAdmission({store,maxPosts:100,clock:()=>now});
+  assert.equal((await store.read()).value.used,1);
+});
+
 test('suspension conflicts with concurrent admission and closes subsequent requests',async()=>{
   const store=state();
   const raced={...store,replace:async(next,version)=>{
