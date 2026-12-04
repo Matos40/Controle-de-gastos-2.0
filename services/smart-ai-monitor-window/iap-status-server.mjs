@@ -118,7 +118,8 @@ if(origin){
     store,
     closer:{arm:async()=>{},confirm:confirmScheduler,close:plan=>lifecycle.close(plan)},
     ingress:lifecycle,
-    recurringClosure:{job:sweepJob,confirm:confirmScheduler}
+    recurringClosure:{job:sweepJob,confirm:confirmScheduler},
+    singleUse:openEnabled
   });
   let selfTestActive=false;
   const verifyDelegation=delegationTestEnabled?async()=>{
@@ -204,3 +205,4 @@ createServer({requestTimeout:8000,headersTimeout:4000},async(req,res)=>{
     res.writeHead(503).end();
   }
 }).listen(Number(env.PORT||8080),'0.0.0.0');
+

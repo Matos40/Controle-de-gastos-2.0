@@ -18,7 +18,7 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
     try{iap=await verifyIap(assertion);}catch{return json({},401);}
     if(iap?.email!==ownerEmail)return json({},403);
     if(request.method==='GET'&&url.pathname==='/')return new Response(
-      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>Ensaio de acesso. A abertura de janelas est\u00e1 desativada.</p><button id="consult" disabled>Entrar com Google e verificar estado</button>'+(verifyDelegation?'<button id="delegation" disabled>Validar delega\u00e7\u00e3o sem abrir janela</button>':'')+(openWindow?'<button id="open" disabled>Abrir janela de ensaio</button>':'')+'<p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
+      '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Smart AI Monitor</title><h1>Smart AI Monitor</h1><p>'+(openWindow?'Ensaio de uma única janela. Fechamento automático armado por até dez minutos.':'Ensaio de acesso. A abertura de janelas est\u00e1 desativada.')+'</p><button id="consult" disabled>Entrar com Google e verificar estado</button>'+(verifyDelegation?'<button id="delegation" disabled>Validar delega\u00e7\u00e3o sem abrir janela</button>':'')+(openWindow?'<button id="open" disabled>Abrir janela de ensaio</button>':'')+'<p id="status" role="status"></p><script type="module" src="/trial.mjs"></script></html>',
       {headers:{...security,'Content-Type':'text/html; charset=utf-8'}});
     if(request.method==='GET'&&url.pathname==='/trial.mjs')return new Response(clientScript,
       {headers:{...security,'Content-Type':'text/javascript; charset=utf-8'}});
@@ -51,3 +51,4 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
     }catch{return json({},503);}
   };
 }
+

@@ -98,6 +98,7 @@ test('manual close preserves cooldown',async()=>{
 test('single-use controller never reopens after the first reservation closes',async()=>{
   const f=fixture({singleUse:true});
   assert.equal((await f.call('open')).status,200);
+  assert.equal(f.state().record.nextOpen,Number.MAX_SAFE_INTEGER);
   await f.call('close');
   f.expire();
   assert.equal((await f.call('open')).status,409);
@@ -118,3 +119,4 @@ test('an ambiguous opening triggers independent close recovery',async()=>{
   assert.equal((await f.call('open')).status,503);
   assert.equal(f.state().exposed,false);
 });
+
