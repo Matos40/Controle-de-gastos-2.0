@@ -5,7 +5,7 @@ const minute = 60_000;
 
 // The store must implement durable generation-based compare-and-swap.
 // The closer must remain effective across controller and gateway restarts.
-export function createWindowController({verifyToken, readRole, store, closer, ingress, now = Date.now}) {
+export function createWindowController({verifyToken, readRole, store, closer, ingress, recurringClosure, now = Date.now}) {
   return async function control({origin, token, action}) {
     if (origin !== 'https://matos40.github.io' || !['status', 'open', 'close'].includes(action)) {
       return {status: 403};
@@ -53,15 +53,20 @@ export function createWindowController({verifyToken, readRole, store, closer, in
         etag: target.etag, deadline: Math.floor((timestamp + 10 * minute) / minute) * minute,
         nextOpen: timestamp + 30 * minute
       };
+      if(recurringClosure)plan.job=recurringClosure.job;
       if (!await store.replace(generation, plan)) return {status: 409};
       try {
-        await closer.arm(plan);
-        if (!await closer.confirm(plan) || now() >= plan.deadline - minute) throw Error('closure');
+        if (!recurringClosure) await closer.arm(plan);
+        const armed = recurringClosure ? await recurringClosure.confirm(plan) : await closer.confirm(plan);
+        if (!armed || now() >= plan.deadline - minute) throw Error('closure');
         const openEtag = await ingress.prepare(plan);
         const opening = {...plan, state:'opening', openEtag};
         const pending = await store.read();
         if (pending.record?.id !== plan.id || pending.record.state !== 'arming') throw Error('window');
         if (!await store.replace(pending.generation, opening)) throw Error('window');
+        if(recurringClosure&&(!await recurringClosure.confirm(opening)||now()>=opening.deadline-minute)){
+          throw Error('closure');
+        }
         await ingress.open(opening);
         const opened = await store.read();
         if (opened.record?.id !== plan.id || opened.record.state !== 'opening' ||

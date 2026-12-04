@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {gateway} from './controller.mjs';
 import {createGatewayLifecycle} from './gateway-lifecycle.mjs';
+import {createExpirySweep} from './expiry-sweep.mjs';
 import {createWindowStore} from './window-store.mjs';
 
 const run = 'https://run.googleapis.com/v2/';
@@ -32,13 +33,29 @@ function makeRuntime(transport = fetch) {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({policy})
     })
   };
-  return createGatewayLifecycle({store:createWindowStore(request),iam,publicWindows:process.env.RAYTECH_MONITOR_PUBLIC_WINDOW_CLOSER==='enabled'});
+  const store=createWindowStore(request);
+  const lifecycle=createGatewayLifecycle({store,iam,publicWindows:process.env.RAYTECH_MONITOR_PUBLIC_WINDOW_CLOSER==='enabled'});
+  return {...lifecycle,sweep:createExpirySweep({store,close:lifecycle.close})};
 }
 
 // Cloud Run Invoker IAM must admit only the Scheduler identity. This server
 // supplies no alternate authentication path and performs no opening operation.
 export function createCloserServer(lifecycle) {
   return createServer(async (req,res)=>{
+    if(req.method==='POST'&&req.url==='/internal/sweep-expired'){
+      try{
+        if(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0){
+          res.writeHead(400).end();return;
+        }
+        const outcome=await lifecycle.sweep(req.headers);
+        console.info(JSON.stringify({event:'monitor_expiry_sweep',outcome}));
+        res.writeHead(204).end();
+      }catch{
+        console.warn(JSON.stringify({event:'monitor_expiry_sweep',outcome:'failed'}));
+        res.writeHead(503).end();
+      }
+      return;
+    }
     if (req.method!=='POST'||req.url!=='/internal/close-window') {
       res.writeHead(404).end();
       return;
