@@ -17,7 +17,11 @@ function fixture(options = {}) {
         iss:'https://securetoken.google.com/raytech-cg-producao',
         auth_time: Math.floor(time/1000) - (options.stale ? 301 : 1)};
     },
-    readRole: async () => options.role ?? 'owner',
+    readRole: async (uid, token) => {
+      assert.equal(uid,'test');assert.equal(token,'fixture');
+      return options.role ?? 'owner';
+    },
+    singleUse:options.singleUse??false,
     store: {
       read: async () => ({generation, record}),
       replace: async (expected, value) => {
@@ -89,6 +93,15 @@ test('manual close preserves cooldown',async()=>{
   assert.equal((await f.call('close')).state,'protected');
   assert.equal(f.state().exposed,false);
   assert.equal((await f.call('open')).status,409);
+});
+
+test('single-use controller never reopens after the first reservation closes',async()=>{
+  const f=fixture({singleUse:true});
+  assert.equal((await f.call('open')).status,200);
+  await f.call('close');
+  f.expire();
+  assert.equal((await f.call('open')).status,409);
+  assert.equal(f.events.filter(event=>event==='opened').length,1);
 });
 
 test('scheduler creation and readback failures keep ingress private',async()=>{

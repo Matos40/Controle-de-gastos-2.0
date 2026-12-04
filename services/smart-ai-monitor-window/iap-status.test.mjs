@@ -6,10 +6,10 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,verifyDelegation}={}){
   const events=[];
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>600000,openWindow,
+    origin,ownerEmail:owner,now:()=>600000,openWindow,verifyDelegation,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -34,6 +34,42 @@ test('only the current Owner session reaches protected state',async()=>{
   const f=fixture();
   assert.deepEqual(await (await f.call()).json(),{state:'protected'});
   assert.deepEqual(f.events,['verify','state']);
+});
+
+test('delegation self-test requires IAP, current Firebase Owner, and returns no credentials',async()=>{
+  let checks=0;
+  const events=[];
+  const handle=createIapStatusHandler({
+    origin,ownerEmail:owner,now:()=>600000,
+    verifyIap:async()=>({email:owner}),
+    verifyFirebase:async(token,checkRevoked)=>{
+      assert.equal(checkRevoked,true);events.push('verify');
+      return {uid:'fixture',sub:'fixture',aud:project,iss:'https://securetoken.google.com/'+project,
+        firebase:{sign_in_provider:'google.com'},email_verified:true,email:owner,auth_time:599};
+    },
+    readRole:async()=> 'owner',readState:async()=>{events.push('state');return 'protected';},
+    verifyDelegation:async()=>{checks++;events.push('delegation');return {token:'never-returned'};}
+  });
+  const request=(headers={})=>handle(new Request(origin+'/api/delegation-check',{method:'POST',headers:{
+    origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers
+  }}));
+  assert.equal((await request({'x-goog-iap-jwt-assertion':''})).status,401);
+  assert.equal(checks,0);
+  const result=await request();
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),{state:'delegation_verified'});
+  assert.deepEqual(events,['verify','delegation']);
+  assert.equal(checks,1);
+});
+
+test('delegation self-test refuses revoked, stale, and non-owner Firebase sessions',async()=>{
+  for(const [options,expected] of [[{revoked:true},401],[{age:301},401],[{role:'admin'},403]]){
+    let checks=0;
+    const f=fixture({...options,verifyDelegation:async()=>{checks++;}});
+    assert.equal((await f.call({},'POST','/api/delegation-check')).status,expected);
+    assert.equal(checks,0);
+    assert.ok(!f.events.includes('state'));
+  }
 });
 test('rejects absent IAP, wrong origin, and anonymous preflight without reading state',async()=>{
   const f=fixture();

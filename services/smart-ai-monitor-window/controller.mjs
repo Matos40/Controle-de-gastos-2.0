@@ -5,7 +5,7 @@ const minute = 60_000;
 
 // The store must implement durable generation-based compare-and-swap.
 // The closer must remain effective across controller and gateway restarts.
-export function createWindowController({verifyToken, readRole, store, closer, ingress, recurringClosure, now = Date.now}) {
+export function createWindowController({verifyToken, readRole, store, closer, ingress, recurringClosure, singleUse = false, now = Date.now}) {
   return async function control({origin, token, action}) {
     if (origin !== 'https://matos40.github.io' || !['status', 'open', 'close'].includes(action)) {
       return {status: 403};
@@ -21,7 +21,7 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       return {status: 401};
     }
     try {
-      const role = await readRole(session.uid);
+      const role = await readRole(session.uid, token);
       if (role !== 'owner' && !(action === 'status' && role === 'admin')) return {status: 403};
       const timestamp = now();
       if (action === 'open' && (!Number.isSafeInteger(session.auth_time) ||
@@ -51,7 +51,7 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       const plan = {
         id: randomUUID(), state: 'arming', resource: gateway, uid: target.uid,
         etag: target.etag, deadline: Math.floor((timestamp + 10 * minute) / minute) * minute,
-        nextOpen: timestamp + 30 * minute
+        nextOpen: singleUse ? Number.MAX_SAFE_INTEGER : timestamp + 30 * minute
       };
       if(recurringClosure)plan.job=recurringClosure.job;
       if (!await store.replace(generation, plan)) return {status: 409};

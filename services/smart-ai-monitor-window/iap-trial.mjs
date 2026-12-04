@@ -4,6 +4,7 @@ import {initializeAuth,inMemoryPersistence,browserPopupRedirectResolver,GoogleAu
 const button=document.querySelector('#consult');
 const status=document.querySelector('#status');
 const open=document.querySelector('#open');
+const delegation=document.querySelector('#delegation');
 try{
   const response=await fetch('/firebase.json',{cache:'no-store',redirect:'error'});
   if(!response.ok)throw Error();
@@ -13,8 +14,9 @@ try{
   const setBusy=busy=>{
     button.disabled=busy;
     if(open)open.disabled=busy;
+    if(delegation)delegation.disabled=busy;
   };
-  const consult=async opening=>{
+  const consult=async operation=>{
     setBusy(true);
     status.textContent='Aguardando autentica\u00e7\u00e3o.';
     let stage='Firebase';
@@ -22,14 +24,17 @@ try{
       const {user}=await signInWithPopup(auth,new GoogleAuthProvider());
       const token=await user.getIdToken();
       stage='consulta';
-      const result=await fetch(opening?'/api/window-open':'/api/window-status',{method:'POST',redirect:'error',cache:'no-store',
+      const path=operation==='open'?'/api/window-open':operation==='delegation'?'/api/delegation-check':'/api/window-status';
+      const result=await fetch(path,{method:'POST',redirect:'error',cache:'no-store',
         credentials:'same-origin',headers:{'X-Raytech-Firebase-Authorization':'Bearer '+token}});
       if(result.headers.get('x-goog-iap-generated-response')){
         status.textContent='Sess\u00e3o IAP indispon\u00edvel \u00b7 HTTP '+result.status+'.';
         return;
       }
       const resultState=result.ok?await result.json():null;
-      if(opening&&resultState?.state==='open'&&Number.isSafeInteger(resultState.deadline))
+      if(operation==='delegation'&&resultState?.state==='delegation_verified')
+        status.textContent='HTTP 200 · Delegação validada. Nenhuma janela foi aberta.';
+      else if(operation==='open'&&resultState?.state==='open'&&Number.isSafeInteger(resultState.deadline))
         status.textContent='HTTP 200 \u00b7 Janela aberta at\u00e9 '+new Date(resultState.deadline).toLocaleTimeString()+'.';
       else if(resultState?.state==='scheduler_confirmed')
         status.textContent='HTTP 200 \u00b7 Job de fechamento confirmado. Abertura desativada.';
@@ -46,8 +51,9 @@ try{
     }
   };
   setBusy(false);
-  button.addEventListener('click',()=>void consult(false));
-  open?.addEventListener('click',()=>void consult(true));
+  button.addEventListener('click',()=>void consult('status'));
+  open?.addEventListener('click',()=>void consult('open'));
+  delegation?.addEventListener('click',()=>void consult('delegation'));
 }catch{
   status.textContent='Configura\u00e7\u00e3o indispon\u00edvel.';
 }
