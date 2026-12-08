@@ -5,9 +5,9 @@ const minute = 60_000;
 
 // The store must implement durable generation-based compare-and-swap.
 // The closer must remain effective across controller and gateway restarts.
-export function createWindowController({verifyToken, readRole, store, closer, ingress, recurringClosure, singleUse = false, now = Date.now}) {
+export function createWindowController({verifyToken, readRole, store, closer, ingress, recurringClosure, singleUse = false, allowRearm = false, now = Date.now}) {
   return async function control({origin, token, action}) {
-    if (origin !== 'https://matos40.github.io' || !['status', 'open', 'close'].includes(action)) {
+    if (origin !== 'https://matos40.github.io' || !['status', 'open', 'close', 'rearm'].includes(action)) {
       return {status: 403};
     }
     let session;
@@ -24,7 +24,7 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       const role = await readRole(session.uid, token);
       if (role !== 'owner' && !(action === 'status' && role === 'admin')) return {status: 403};
       const timestamp = now();
-      if (action === 'open' && (!Number.isSafeInteger(session.auth_time) ||
+      if ((action === 'open' || action === 'rearm') && (!Number.isSafeInteger(session.auth_time) ||
           timestamp - session.auth_time * 1000 > 5 * minute ||
           session.auth_time * 1000 > timestamp)) return {status: 401};
 
@@ -43,6 +43,20 @@ export function createWindowController({verifyToken, readRole, store, closer, in
         return {status: 200, state: 'protected'};
       }
 
+      if (action === 'rearm') {
+        if (!allowRearm || !singleUse) return {status: 404};
+        if (!record || record.state !== 'closed' || record.resource !== gateway ||
+            record.nextOpen !== Number.MAX_SAFE_INTEGER || (record.rearmCount ?? 0) !== 0) return {status: 409};
+        if (ingress.canOpen !== true || !recurringClosure ||
+            !await recurringClosure.confirm({job:recurringClosure.job})) return {status: 503};
+        const target = await ingress.read(gateway);
+        if (target.public !== false || !target.uid || !target.etag) return {status: 503};
+        const rearmed = {...record, id:randomUUID(), rearmedFrom:record.id, rearmCount:1,
+          rearmedAt:timestamp, rearmedBy:session.uid, nextOpen:timestamp + 30 * minute};
+        if (!await store.replace(generation, rearmed)) return {status:409};
+        return {status:200, state:'rearmed', nextOpen:rearmed.nextOpen};
+      }
+
       // An ambiguous or expired window retains its reservation until closure is verified.
       if (record && (record.state !== 'closed' || timestamp < record.nextOpen)) return {status: 409};
       if (ingress.canOpen !== true) return {status: 503};
@@ -51,7 +65,8 @@ export function createWindowController({verifyToken, readRole, store, closer, in
       const plan = {
         id: randomUUID(), state: 'arming', resource: gateway, uid: target.uid,
         etag: target.etag, deadline: Math.floor((timestamp + 10 * minute) / minute) * minute,
-        nextOpen: singleUse ? Number.MAX_SAFE_INTEGER : timestamp + 30 * minute
+        nextOpen: singleUse ? Number.MAX_SAFE_INTEGER : timestamp + 30 * minute,
+        rearmCount:record?.rearmCount ?? 0
       };
       if(recurringClosure)plan.job=recurringClosure.job;
       if (!await store.replace(generation, plan)) return {status: 409};

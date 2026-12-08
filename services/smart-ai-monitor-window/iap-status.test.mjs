@@ -6,10 +6,10 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,verifyDelegation,historyQuery}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,rearmWindow,verifyDelegation,historyQuery}={}){
   const events=[];
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>600000,openWindow,verifyDelegation,historyQuery,
+    origin,ownerEmail:owner,now:()=>600000,openWindow,rearmWindow,verifyDelegation,historyQuery,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -118,6 +118,30 @@ test('opening action reaches only a freshly authenticated Owner and never return
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{state:'open',deadline:900000});
   assert.equal(openings,1);
+});
+
+test('one-time rearm route requires fresh Owner auth and returns only its cooldown',async()=>{
+  let rearms=0;
+  const rearmWindow=async({session})=>{assert.equal(session.uid,'fixture');rearms++;return {status:200,nextOpen:Date.UTC(2026,11,8,0,30)};};
+  for(const [options,status] of [[{role:'admin'},403],[{revoked:true},401],[{age:301},401]]){
+    const denied=fixture({...options,rearmWindow});
+    assert.equal((await denied.call({},'POST','/api/window-rearm')).status,status);
+  }
+  assert.equal(rearms,0);
+  const f=fixture({rearmWindow});
+  const response=await f.call({},'POST','/api/window-rearm');
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{state:'rearmed',nextOpen:Date.UTC(2026,11,8,0,30)});
+  assert.equal(rearms,1);
+  assert.equal((await f.call({},'POST','/api/window-rearm',{})).status,413);
+  assert.equal(rearms,1);
+});
+
+test('rearm route is hidden unless server configuration enables it',async()=>{
+  const f=fixture();
+  const page=await f.call({},'GET','/');
+  assert.doesNotMatch(await page.text(),/id="rearm"/);
+  assert.equal((await f.call({},'POST','/api/window-rearm')).status,404);
 });
 
 test('history query requires the fresh Owner session and forwards only its period and verified identity',async()=>{

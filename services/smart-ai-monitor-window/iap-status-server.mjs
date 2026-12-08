@@ -18,14 +18,15 @@ const env=process.env;
 if(env.K_SERVICE!==service||['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_CONFIG','FIREBASE_AUTH_EMULATOR_HOST']
   .some(name=>env[name]!==undefined))throw Error('UNEXPECTED_RUNTIME');
 const enabled=value=>value==='enabled';
-for(const name of ['RAYTECH_WINDOW_OPEN_ENABLED','RAYTECH_WINDOW_PUBLIC_ACCESS','RAYTECH_DELEGATION_TEST','RAYTECH_MONITOR_HISTORY_QUERY_ENABLED']){
+for(const name of ['RAYTECH_WINDOW_OPEN_ENABLED','RAYTECH_WINDOW_PUBLIC_ACCESS','RAYTECH_WINDOW_REARM_ENABLED','RAYTECH_DELEGATION_TEST','RAYTECH_MONITOR_HISTORY_QUERY_ENABLED']){
   if(env[name]!==undefined&&!['enabled','disabled'].includes(env[name]))throw Error('INVALID_FEATURE_FLAG');
 }
 const openEnabled=enabled(env.RAYTECH_WINDOW_OPEN_ENABLED);
 const publicWindowEnabled=enabled(env.RAYTECH_WINDOW_PUBLIC_ACCESS);
+const rearmEnabled=enabled(env.RAYTECH_WINDOW_REARM_ENABLED);
 const delegationTestEnabled=enabled(env.RAYTECH_DELEGATION_TEST);
 const historyQueryEnabled=enabled(env.RAYTECH_MONITOR_HISTORY_QUERY_ENABLED);
-if(openEnabled!==publicWindowEnabled||openEnabled&&delegationTestEnabled)throw Error('MUTUALLY_EXCLUSIVE_MODES');
+if(openEnabled!==publicWindowEnabled||openEnabled&&delegationTestEnabled||rearmEnabled&&!openEnabled)throw Error('MUTUALLY_EXCLUSIVE_MODES');
 const origin=env.RAYTECH_IAP_TRIAL_ORIGIN;
 const ownerEmail=env.RAYTECH_IAP_OWNER_EMAIL;
 let handle=async()=>new Response(null,{status:503});
@@ -129,7 +130,8 @@ if(origin){
     closer:{arm:async()=>{},confirm:confirmScheduler,close:plan=>lifecycle.close(plan)},
     ingress:lifecycle,
     recurringClosure:{job:sweepJob,confirm:confirmScheduler},
-    singleUse:openEnabled
+    singleUse:openEnabled,
+    allowRearm:rearmEnabled
   });
   let selfTestActive=false;
   const verifyDelegation=delegationTestEnabled?async()=>{
@@ -175,6 +177,9 @@ if(origin){
   const openWindow=openEnabled?async({session,token})=>ownerControl({
     origin:'https://matos40.github.io',token,action:'open'
   }):undefined;
+  const rearmWindow=rearmEnabled?async({session,token})=>ownerControl({
+    origin:'https://matos40.github.io',token,action:'rearm'
+  }):undefined;
   handle=createIapStatusHandler({
     origin,ownerEmail,firebase,clientScript:await readFile(new URL('./iap-trial.mjs',import.meta.url),'utf8'),
     verifyIap:async assertion=>{
@@ -185,6 +190,7 @@ if(origin){
     readRole,
     verifyDelegation,
     openWindow,
+    rearmWindow,
     historyQuery,
     readState:async()=>{
       const {record}=await store.read();
