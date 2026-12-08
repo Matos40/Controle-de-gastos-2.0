@@ -54,16 +54,18 @@ function observed(data, period, user) {
 export function createProductionReader(db) {
   if(db.projectId!==metricTarget.projectId||db.databaseId!==metricTarget.databaseId)
     throw Error('PRODUCTION_METRICS_TARGET_MISMATCH');
-  return async (period,uids) => {
-    const refs=[db.collection('invoiceMonitorProductionTotalsV1').doc(period)];
+  return async (period,uids,{userOnly=false}={}) => {
+    if(userOnly&&uids.length!==1)throw Error('SELF_QUERY_UID_MISMATCH');
+    const refs=userOnly?[]:[db.collection('invoiceMonitorProductionTotalsV1').doc(period)];
     const keys=uids.map(uid=>createHash('sha256').update('invoice-monitor-production-v1:'+uid).digest('hex'));
     for(const key of keys)refs.push(db.collection('invoiceMonitorProductionUsersV1').doc(period+'-'+key));
     const snapshots=await db.getAll(...refs);
     if(snapshots.length!==refs.length||snapshots.some((snap,i)=>snap.ref.path!==refs[i].path))
       throw Error('PRODUCTION_METRICS_READ_MISMATCH');
-    const [total,...users]=snapshots;
+    const [total,...users]=userOnly?[null,...snapshots]:snapshots;
     const rows=users.map((snap,i)=>({uid:uids[i],state:snap.exists?'unknown':'absent',
       ...(snap.exists?observed(snap.data(),period,keys[i]):null)}));
+    if(userOnly)return {scope:'self',period,state:users.some(s=>s.exists)?'unknown':'absent',observed:{rows}};
     const summary=total.exists?observed(total.data(),period,undefined):null;
     return {scope:'admin',period,state:total.exists||users.some(s=>s.exists)?'unknown':'absent',
       observed:{rows,...(summary?{total:summary}:{})}};
@@ -123,11 +125,15 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
         }
         input=JSON.parse(Buffer.concat(chunks));
       }catch{return send(400,{error:'INVALID_QUERY'});}
-      if(!input||Object.keys(input).length!==2||
-        typeof input.period!=='string'||!/^20\d\d-(0[1-9]|1[0-2])$/.test(input.period)||
-        input.period>new Date().toISOString().slice(0,7)||
-        !Array.isArray(input.uids)||input.uids.length>20||new Set(input.uids).size!==input.uids.length||
-        !input.uids.every(uid=>typeof uid==='string'&&uidPattern.test(uid)))return send(400,{error:'INVALID_QUERY'});
+      const selfOnly=!!input&&Object.keys(input).length===2&&
+        Object.hasOwn(input,'period')&&input.scope==='self';
+      const adminQuery=!!input&&Object.keys(input).length===2&&
+        Object.hasOwn(input,'period')&&Object.hasOwn(input,'uids');
+      if(!input||typeof input.period!=='string'||!/^20\d\d-(0[1-9]|1[0-2])$/.test(input.period)||
+        input.period>new Date().toISOString().slice(0,7)||(!selfOnly&&!adminQuery)||
+        (adminQuery&&(!Array.isArray(input.uids)||input.uids.length>20||new Set(input.uids).size!==input.uids.length||
+          !input.uids.every(uid=>typeof uid==='string'&&uidPattern.test(uid)))))return send(400,{error:'INVALID_QUERY'});
+      const uids=selfOnly?[claims.uid]:input.uids;
       // Reserve only after the caller, query, window, and persistent suspension are valid.
       if(!windowOpen())return send(410,{error:'TRIAL_CLOSED'});
       let admission;
@@ -135,9 +141,10 @@ export function createHandler({verifyToken,authorize=readOperator,readMetrics,ad
       if(admission==='closed')return send(410,{error:'TRIAL_CLOSED'});
       if(admission==='exhausted')return send(429,{error:'TRIAL_QUOTA_EXHAUSTED'});
       if(admission!=='admitted')return send(503,{error:'TRIAL_QUOTA_UNAVAILABLE'});
-      return send(200,await readMetrics(input.period,input.uids));
+      return send(200,await readMetrics(input.period,uids,{userOnly:selfOnly}));
     }catch{
       return send(503,{error:'METRICS_UNAVAILABLE'});
     }finally{active--;}
   };
 }
+

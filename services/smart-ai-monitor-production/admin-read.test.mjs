@@ -84,6 +84,26 @@ test('authenticates caller on the server and rejects client authority and unboun
   assert.equal(reads,1);
 });
 
+test('self scope derives the UID from the verified token and admits a user-only read contract',async()=>{
+  let admission=0,reads=0;
+  const handler=createHandler({enabled:true,admitPost:async()=>{admission++;return 'admitted';},
+    verifyToken:async()=>claims,authorize:async()=>true,
+    readMetrics:async(period,uids,options)=>{
+      reads++;
+      assert.equal(period,'2026-11');
+      assert.deepEqual(uids,['actor']);
+      assert.deepEqual(options,{userOnly:true});
+      return {scope:'self',period,state:'absent',observed:{rows:[{uid:'actor',state:'absent'}]}};
+    }});
+  const self=await call(handler,{body:{period:'2026-11',scope:'self'}});
+  assert.equal(self.status,200);
+  assert.deepEqual(self.body,{scope:'self',period:'2026-11',state:'absent',observed:{rows:[{uid:'actor',state:'absent'}]}});
+  assert.equal(admission,1);assert.equal(reads,1);
+  for(const body of [{period:'2026-11',scope:'self',uids:['victim']},{period:'2026-11',scope:'self',uid:'victim'}])
+    assert.equal((await call(handler,{body})).status,400);
+  assert.equal(admission,1);assert.equal(reads,1);
+});
+
 test('invalid, suspended and out-of-window requests do not reserve a persistent admission',async()=>{
   let used=0,admissionCalls=0,suspended=true;
   const fail=()=>assert.fail('unexpected authorization or metrics call');
@@ -195,6 +215,23 @@ test('reader uses only the named production database and rejects mixed provenanc
   assert.equal((await read(period,['fixture-a'])).state,'absent');
 });
 
+test('self-only reader fetches exactly the authenticated user document and no global aggregate',async()=>{
+  let readPaths;
+  const db={...metricTarget,collection:name=>({doc:id=>({path:name+'/'+id})}),
+    getAll:async(...refs)=>{
+      readPaths=refs.map(ref=>ref.path);
+      return refs.map(ref=>({ref,exists:true,data:()=>({environment:'production',period:'2026-11',
+        source:'verified-production-monitor-v1',user:ref.path.slice(-64),
+        counter:{requests:1,reads:1,completed:1,failed:0,pending:0,tokens:0,tokenReports:0}})}));
+    }};
+  const result=await createProductionReader(db)('2026-11',['actor'],{userOnly:true});
+  assert.equal(readPaths.length,1);
+  assert.match(readPaths[0],/^invoiceMonitorProductionUsersV1\/2026-11-[0-9a-f]{64}$/);
+  assert.equal(result.scope,'self');
+  assert.equal(result.observed.rows[0].uid,'actor');
+  assert.equal(Object.hasOwn(result.observed,'total'),false);
+});
+
 test('backend failures are sanitized and concurrency is bounded',async()=>{
   let unblock;
   const ready=new Promise(resolve=>{unblock=resolve;});
@@ -217,3 +254,4 @@ test('backend failures are sanitized and concurrency is bounded',async()=>{
   assert.equal((await call(handler)).status,429);
   assert.equal(admitted,1);
 });
+
