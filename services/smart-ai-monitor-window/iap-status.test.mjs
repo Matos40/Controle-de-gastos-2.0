@@ -6,10 +6,10 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,verifyDelegation}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,verifyDelegation,historyQuery}={}){
   const events=[];
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>600000,openWindow,verifyDelegation,
+    origin,ownerEmail:owner,now:()=>600000,openWindow,verifyDelegation,historyQuery,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -25,8 +25,9 @@ function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,a
     readRole:async()=>role,
     readState:async()=>{events.push('state');return 'protected';}
   });
-  const call=(headers={},method='POST',path='/api/window-status')=>handle(new Request(origin+path,{
-    method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers}
+  const call=(headers={},method='POST',path='/api/window-status',body)=>handle(new Request(origin+path,{
+    method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})
   }));
   return {call,events};
 }
@@ -117,4 +118,27 @@ test('opening action reaches only a freshly authenticated Owner and never return
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{state:'open',deadline:900000});
   assert.equal(openings,1);
+});
+
+test('history query requires the fresh Owner session and forwards only its period and verified identity',async()=>{
+  let received;
+  const f=fixture({historyQuery:async input=>{received=input;return {status:200,body:{state:'absent',period:input.period}};}});
+  const response=await f.call({'content-type':'application/json'},'POST','/api/history-query',{period:'1970-01'});
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{state:'absent',period:'1970-01'});
+  assert.equal(received.session.uid,'fixture');
+  assert.equal(received.token,'firebase-test');
+  assert.equal(received.period,'1970-01');
+});
+
+test('history query rejects caller UID, stale role, and absent feature without forwarding',async()=>{
+  let calls=0;
+  const historyQuery=async()=>{calls++;return {status:200,body:{state:'absent'}};};
+  assert.equal((await fixture({historyQuery}).call({'content-type':'application/json'},'POST','/api/history-query',
+    {period:'1970-01',uid:'other'})).status,400);
+  assert.equal((await fixture({role:'admin',historyQuery}).call({'content-type':'application/json'},'POST','/api/history-query',
+    {period:'1970-01'})).status,403);
+  assert.equal((await fixture().call({'content-type':'application/json'},'POST','/api/history-query',
+    {period:'1970-01'})).status,404);
+  assert.equal(calls,0);
 });

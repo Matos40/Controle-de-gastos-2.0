@@ -4,6 +4,7 @@ import {initializeApp} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {GoogleAuth,OAuth2Client} from 'google-auth-library';
 import {createIapStatusHandler} from './iap-status.mjs';
+import {createOwnerHistoryProxy} from './history-proxy.mjs';
 import {createRecurringClosureCheck,sweepJob} from './expiry-sweep.mjs';
 import {createWindowController,gateway} from './controller.mjs';
 import {createGatewayLifecycle} from './gateway-lifecycle.mjs';
@@ -17,12 +18,13 @@ const env=process.env;
 if(env.K_SERVICE!==service||['GOOGLE_APPLICATION_CREDENTIALS','FIREBASE_CONFIG','FIREBASE_AUTH_EMULATOR_HOST']
   .some(name=>env[name]!==undefined))throw Error('UNEXPECTED_RUNTIME');
 const enabled=value=>value==='enabled';
-for(const name of ['RAYTECH_WINDOW_OPEN_ENABLED','RAYTECH_WINDOW_PUBLIC_ACCESS','RAYTECH_DELEGATION_TEST']){
+for(const name of ['RAYTECH_WINDOW_OPEN_ENABLED','RAYTECH_WINDOW_PUBLIC_ACCESS','RAYTECH_DELEGATION_TEST','RAYTECH_MONITOR_HISTORY_QUERY_ENABLED']){
   if(env[name]!==undefined&&!['enabled','disabled'].includes(env[name]))throw Error('INVALID_FEATURE_FLAG');
 }
 const openEnabled=enabled(env.RAYTECH_WINDOW_OPEN_ENABLED);
 const publicWindowEnabled=enabled(env.RAYTECH_WINDOW_PUBLIC_ACCESS);
 const delegationTestEnabled=enabled(env.RAYTECH_DELEGATION_TEST);
+const historyQueryEnabled=enabled(env.RAYTECH_MONITOR_HISTORY_QUERY_ENABLED);
 if(openEnabled!==publicWindowEnabled||openEnabled&&delegationTestEnabled)throw Error('MUTUALLY_EXCLUSIVE_MODES');
 const origin=env.RAYTECH_IAP_TRIAL_ORIGIN;
 const ownerEmail=env.RAYTECH_IAP_OWNER_EMAIL;
@@ -112,6 +114,14 @@ if(origin){
       return response.json();
     }
   });
+  const historyQuery=historyQueryEnabled?createOwnerHistoryProxy({
+    gatewayOrigin:env.RAYTECH_MONITOR_GATEWAY_ORIGIN,
+    readWindow:async()=>{
+      const {record}=await store.read();
+      if(!await confirmScheduler({job:sweepJob}))throw Error('CLOSER_UNHEALTHY');
+      return record;
+    }
+  }):undefined;
   const ownerControl=createWindowController({
     verifyToken:(token,checkRevoked)=>auth.verifyIdToken(token,checkRevoked),
     readRole:(uid,token)=>readRole(token,uid),
@@ -175,6 +185,7 @@ if(origin){
     readRole,
     verifyDelegation,
     openWindow,
+    historyQuery,
     readState:async()=>{
       const {record}=await store.read();
       if(record&&record.state!=='closed')return 'unavailable';
@@ -190,15 +201,22 @@ if(origin){
 }
 createServer({requestTimeout:8000,headersTimeout:4000},async(req,res)=>{
   try{
-    // The state endpoint needs no request body.
-    if(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)>0){
-      res.writeHead(413).end();return;
-    }
+    const isHistoryQuery=req.method==='POST'&&req.url==='/api/history-query';
+    const declaredLength=Number(req.headers['content-length']||0);
+    if(!Number.isSafeInteger(declaredLength)||declaredLength<0||declaredLength>256){res.writeHead(413).end();return;}
+    let body;
+    if(isHistoryQuery){
+      const chunks=[];let size=0;
+      for await(const chunk of req){size+=chunk.length;if(size>256){res.writeHead(413).end();return;}chunks.push(chunk);}
+      body=Buffer.concat(chunks);
+    }else if(req.headers['transfer-encoding']||declaredLength>0){res.writeHead(413).end();return;}
     const path=req.url;
     if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//')){
       res.writeHead(400).end();return;
     }
-    const response=await handle(new Request((origin||'https://disabled.invalid')+path,{method:req.method,headers:req.headers}));
+    const response=await handle(new Request((origin||'https://disabled.invalid')+path,{
+      method:req.method,headers:req.headers,...(isHistoryQuery?{body:body||Buffer.alloc(0)}:{})
+    }));
     res.writeHead(response.status,Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   }catch{

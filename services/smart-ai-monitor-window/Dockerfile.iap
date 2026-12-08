@@ -2,6 +2,6 @@ FROM node:22-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY iap-status-server.mjs iap-status.mjs iap-trial.mjs window-store.mjs public-firebase.json expiry-sweep.mjs controller.mjs gateway-lifecycle.mjs delegation-selftest.mjs ./
+COPY iap-status-server.mjs iap-status.mjs iap-trial.mjs history-proxy.mjs window-store.mjs public-firebase.json expiry-sweep.mjs controller.mjs gateway-lifecycle.mjs delegation-selftest.mjs ./
 USER node
 CMD ["node", "iap-status-server.mjs"]
