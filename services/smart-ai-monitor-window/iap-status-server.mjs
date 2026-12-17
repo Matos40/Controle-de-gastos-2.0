@@ -194,6 +194,14 @@ if(origin){
     historyQuery,
     readState:async()=>{
       const {record}=await store.read();
+      if(record?.state==='open'){
+        if(!Number.isSafeInteger(record.deadline)||record.deadline<=Date.now())return 'unavailable';
+        if(!await confirmScheduler({job:sweepJob})){
+          console.warn(JSON.stringify({event:'recurring_scheduler_check',healthy:false}));
+          return 'unavailable';
+        }
+        return 'window_open';
+      }
       if(record&&record.state!=='closed')return 'unavailable';
       if(!closerOrigin)return 'protected';
       if(!await confirmScheduler({job:sweepJob})){
@@ -229,4 +237,5 @@ createServer({requestTimeout:8000,headersTimeout:4000},async(req,res)=>{
     res.writeHead(503).end();
   }
 }).listen(Number(env.PORT||8080),'0.0.0.0');
+
 
