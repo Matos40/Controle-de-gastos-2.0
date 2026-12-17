@@ -108,7 +108,7 @@ test('single-use controller never reopens after the first reservation closes',as
   assert.equal(f.events.filter(event=>event==='opened').length,1);
 });
 
-test('Owner can CAS-rearm exactly one additional single-use opening after cooldown',async()=>{
+test('Owner can CAS-rearm the remaining bounded single-use openings after cooldown',async()=>{
   const f=fixture({singleUse:true,allowRearm:true});
   assert.equal((await f.call('open')).status,200);
   const firstId=f.state().record.id;
@@ -126,10 +126,18 @@ test('Owner can CAS-rearm exactly one additional single-use opening after cooldo
   assert.equal((await f.call('open')).status,200);
   assert.equal(f.state().record.rearmCount,1);
   await f.call('close');
+  const secondRearm=await f.call('rearm');
+  assert.equal(secondRearm.status,200);
+  assert.equal(f.state().record.rearmCount,2);
+  assert.equal(f.state().record.nextOpen,Date.UTC(2026,11,3,13,0,21));
+  assert.equal((await f.call('open')).status,409);
+  f.advance(30*60_000);
+  assert.equal((await f.call('open')).status,200);
+  await f.call('close');
   assert.equal((await f.call('rearm')).status,409);
   f.expire();
   assert.equal((await f.call('open')).status,409);
-  assert.equal(f.events.filter(event=>event==='opened').length,2);
+  assert.equal(f.events.filter(event=>event==='opened').length,3);
 });
 
 test('rearm rejects ineligible reservation, unhealthy Scheduler, public gateway, and failed CAS',async()=>{
@@ -137,7 +145,7 @@ test('rearm rejects ineligible reservation, unhealthy Scheduler, public gateway,
     record:{id:'active',state:'open',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1}});
   assert.equal((await active.call('rearm')).status,409);
   const spent=fixture({singleUse:true,allowRearm:true,
-    record:{id:'spent',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1,rearmCount:1}});
+    record:{id:'spent',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1,rearmCount:2}});
   assert.equal((await spent.call('rearm')).status,409);
   const unhealthy=fixture({singleUse:true,allowRearm:true,schedulerHealthy:false,
     record:{id:'closed',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1}});
@@ -154,10 +162,10 @@ test('rearm rejects ineligible reservation, unhealthy Scheduler, public gateway,
 
 test('concurrent rearm requests can spend the persistent allowance only once',async()=>{
   const f=fixture({singleUse:true,allowRearm:true,
-    record:{id:'closed',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1}});
+    record:{id:'closed',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1,rearmCount:1}});
   const results=await Promise.all([f.call('rearm'),f.call('rearm')]);
   assert.deepEqual(results.map(x=>x.status).sort(),[200,409]);
-  assert.equal(f.state().record.rearmCount,1);
+  assert.equal(f.state().record.rearmCount,2);
 });
 
 test('rearm requires a recent non-revoked Owner session',async()=>{
