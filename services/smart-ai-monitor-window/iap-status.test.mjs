@@ -6,10 +6,11 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,rearmWindow,verifyDelegation,historyQuery}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,rearmWindow,verifyDelegation,historyQuery,readState='protected'}={}){
   const events=[];
+  const now=Date.UTC(2026,11,8,12);
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>600000,openWindow,rearmWindow,verifyDelegation,historyQuery,
+    origin,ownerEmail:owner,now:()=>now,openWindow,rearmWindow,verifyDelegation,historyQuery,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -20,10 +21,10 @@ function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,a
       events.push('verify');
       if(revoked)throw Error('revoked');
       return {uid:'fixture',sub:'fixture',aud:project,iss:'https://securetoken.google.com/'+project,
-        firebase:{sign_in_provider:'google.com'},email_verified:true,email:sessionEmail,auth_time:600-age};
+        firebase:{sign_in_provider:'google.com'},email_verified:true,email:sessionEmail,auth_time:Math.floor(now/1000)-age};
     },
     readRole:async()=>role,
-    readState:async()=>{events.push('state');return 'protected';}
+    readState:async()=>{events.push('state');return readState;}
   });
   const call=(headers={},method='POST',path='/api/window-status',body)=>handle(new Request(origin+path,{
     method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers},
@@ -34,6 +35,14 @@ function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,a
 test('only the current Owner session reaches protected state',async()=>{
   const f=fixture();
   assert.deepEqual(await (await f.call()).json(),{state:'protected'});
+  assert.deepEqual(f.events,['verify','state']);
+});
+
+test('current Owner receives an authenticated 200 state while the window is open',async()=>{
+  const f=fixture({readState:'window_open'});
+  const response=await f.call();
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{state:'window_open'});
   assert.deepEqual(f.events,['verify','state']);
 });
 
@@ -147,12 +156,12 @@ test('rearm route is hidden unless server configuration enables it',async()=>{
 test('history query requires the fresh Owner session and forwards only its period and verified identity',async()=>{
   let received;
   const f=fixture({historyQuery:async input=>{received=input;return {status:200,body:{state:'absent',period:input.period}};}});
-  const response=await f.call({'content-type':'application/json'},'POST','/api/history-query',{period:'1970-01'});
+  const response=await f.call({'content-type':'application/json'},'POST','/api/history-query',{period:'2026-12'});
   assert.equal(response.status,200);
-  assert.deepEqual(await response.json(),{state:'absent',period:'1970-01'});
+  assert.deepEqual(await response.json(),{state:'absent',period:'2026-12'});
   assert.equal(received.session.uid,'fixture');
   assert.equal(received.token,'firebase-test');
-  assert.equal(received.period,'1970-01');
+  assert.equal(received.period,'2026-12');
 });
 
 test('history query rejects caller UID, stale role, and absent feature without forwarding',async()=>{
@@ -166,3 +175,4 @@ test('history query rejects caller UID, stale role, and absent feature without f
     {period:'1970-01'})).status,404);
   assert.equal(calls,0);
 });
+
