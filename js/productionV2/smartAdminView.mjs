@@ -3,6 +3,7 @@ import {accountLabel, filterAccounts} from './smartAdminIdentity.mjs';
 const keys=['minute','day','month'];
 const names={minute:'Minuto',day:'Dia',month:'Mês'};
 const plans = {owner: 'Owner', admin: 'Admin', premium: 'Premium', free: 'Free'};
+function monitorTokens(value){return value?.tokenState==='unknown'||value?.tokensReported===null||!Number.isSafeInteger(value?.tokensReported)?'Desconhecido':String(value.tokensReported)+(value.tokenState==='partial'?' (parcial)':'');}
 function el(tag, text = '', cls = '') {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -263,21 +264,30 @@ export function mountAdmin({api, role, uid}) {
         month.setAttribute('aria-label','Mês UTC do consumo');
         const previous=el('button','Anterior','admin-action');
         const next=el('button','Próxima','admin-action');
+        const queryButton=button('Consultar histórico',()=>{});queryButton.classList.add('raytech-monitor-query');queryButton.disabled=accounts.length===0;
+        previous.disabled=next.disabled=true;
         previous.type=next.type='button';
         const navigation=el('div','','raytech-monitor-toolbar');
         const monthField=el('label','','raytech-monitor-month');
         monthField.append(el('span','Mês de referência'),month);
         const paging=el('div','','raytech-monitor-paging');
         paging.append(previous,next);
-        navigation.append(monthField,paging);
+        navigation.append(monthField,paging,queryButton);
+        if(role==='owner'){
+          const windowLink=el('a','Abrir janela protegida do Monitor','admin-action raytech-monitor-window-link');
+          windowLink.href='https://raytech-monitor-production-window-controller-w53q6gh2xq-uc.a.run.app/';
+          windowLink.target='_blank';windowLink.rel='noopener noreferrer';
+          consumption.append(windowLink,el('p','Abra a janela na página protegida; depois volte aqui e consulte. O encerramento automático permanece ativo.'));
+        }
         const data=el('div','','raytech-monitor-data');
         data.setAttribute('aria-live','polite');
+        data.append(el('p','Escolha o mês e clique em “Consultar histórico”. Nenhuma consulta ocorre ao abrir o painel.'));
         consumption.append(navigation,data);
-        let offset=0,query=0;
+        let offset=0,query=0,hasPage=false;
         const loadPage=async()=>{
           const id=++query;
           const clients=accounts.slice(offset,offset+20);
-          previous.disabled=next.disabled=true;
+          previous.disabled=next.disabled=true;queryButton.disabled=true;
           pageRows.clear();
           render();
           data.replaceChildren(el('p','Consultando consumo registrado.'));
@@ -289,7 +299,11 @@ export function mountAdmin({api, role, uid}) {
               return;
             }
             if(page.suspended){
-              data.replaceChildren(el('p','Consulta de consumo suspensa.'));
+              data.replaceChildren(el('p','Consulta de consumo suspensa pelo serviço.'));
+              return;
+            }
+            if(page.connectionError){
+              data.replaceChildren(el('p','Falha de conexão. Confira se a janela protegida do Monitor está aberta.'));
               return;
             }
             if(page.unavailable){
@@ -305,20 +319,21 @@ export function mountAdmin({api, role, uid}) {
               pageRows.set(account.uid,value?{...value,coverageIncomplete:true}:{state:'unavailable'});
             }
             render();
+            hasPage=true;
             const rows=clients.map(account=>{
               const value=pageRows.get(account.uid);
               return el('p',`${account.name||account.email||'Cliente'} · ${Number.isSafeInteger(value?.reads)
-                ? `${value.requests} requisições · ${value.reads} leituras · ${value.completed} faturas · ${value.failed} falhas · ${value.tokensReported??'—'} tokens informados${formatCounts(value)}`
+                ? `${value.requests} requisições · ${value.reads} leituras · ${value.completed} faturas · ${value.failed} falhas · Tokens: ${monitorTokens(value)}${formatCounts(value)}`
                 : value?.state==='absent'?'Sem registros':'Consumo indisponível'}`);
             });
             const total=page.observed?.total;
-            const notice=el('p','Cobertura incompleta. Os números mostram somente o consumo registrado.','raytech-monitor-notice');
+            const notice=el('p',page.state==='unknown'?'Cobertura incompleta. Os números mostram somente o consumo registrado.':'Sem registros confirmados para este período. Ausência de registros não significa consumo zero.','raytech-monitor-notice');
             const summary=el('section','','raytech-monitor-summary');
             summary.append(el('h3','Resumo parcial do aplicativo'));
             if(total){
               const values=[
                 ['Requisições',total.requests],['Leituras',total.reads],
-                ['Faturas concluídas',total.completed],['Tokens informados',total.tokensReported??'—']
+                ['Faturas concluídas',total.completed],['Tokens informados',monitorTokens(total)]
               ];
               const cards=el('div','','raytech-monitor-cards');
               for(const [label,value] of values){
@@ -339,13 +354,16 @@ export function mountAdmin({api, role, uid}) {
             }
           }finally{
             if(epoch===serial&&query===id){
-              previous.disabled=offset===0;
-              next.disabled=offset+20>=accounts.length;
+              queryButton.disabled=accounts.length===0;
+              previous.disabled=!hasPage||offset===0;
+              next.disabled=!hasPage||offset+20>=accounts.length;
             }
           }
         };
-        monitor.addEventListener('toggle',()=>{if(monitor.open)void loadPage();else ++query;});
-        month.addEventListener('change',()=>{offset=0;if(monitor.open)void loadPage();else{pageRows.clear();render();}});
+        monitor.addEventListener('toggle',()=>{if(!monitor.open)++query;});
+        queryButton.addEventListener('click',()=>{if(!queryButton.disabled)void loadPage();});
+        month.max=new Date().toISOString().slice(0,7);
+        month.addEventListener('change',()=>{offset=0;hasPage=false;++query;pageRows.clear();render();previous.disabled=next.disabled=true;data.replaceChildren(el('p','Período alterado. Clique em “Consultar histórico” para buscar.'));});
         previous.addEventListener('click',()=>{offset=Math.max(0,offset-20);void loadPage();});
         next.addEventListener('click',()=>{offset+=20;void loadPage();});
       }
