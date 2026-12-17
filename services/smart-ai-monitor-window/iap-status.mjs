@@ -68,8 +68,9 @@ export function createIapStatusHandler({origin,ownerEmail,verifyIap,verifyFireba
         return json(result.body??{},result.status);
       }
       const state=await readState();
-      return ['protected','scheduler_confirmed'].includes(state)?json({state},200):json({},503);
+      return ['protected','scheduler_confirmed','window_open'].includes(state)?json({state},200):json({},503);
     }catch{return json({},503);}
   };
 }
+
 
