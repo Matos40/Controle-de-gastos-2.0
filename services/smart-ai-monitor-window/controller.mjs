@@ -45,13 +45,15 @@ export function createWindowController({verifyToken, readRole, store, closer, in
 
       if (action === 'rearm') {
         if (!allowRearm || !singleUse) return {status: 404};
+        const priorRearmCount = record?.rearmCount ?? 0;
         if (!record || record.state !== 'closed' || record.resource !== gateway ||
-            record.nextOpen !== Number.MAX_SAFE_INTEGER || (record.rearmCount ?? 0) !== 0) return {status: 409};
+            record.nextOpen !== Number.MAX_SAFE_INTEGER || !Number.isSafeInteger(priorRearmCount) ||
+            priorRearmCount < 0 || priorRearmCount >= 2) return {status: 409};
         if (ingress.canOpen !== true || !recurringClosure ||
             !await recurringClosure.confirm({job:recurringClosure.job})) return {status: 503};
         const target = await ingress.read(gateway);
         if (target.public !== false || !target.uid || !target.etag) return {status: 503};
-        const rearmed = {...record, id:randomUUID(), rearmedFrom:record.id, rearmCount:1,
+        const rearmed = {...record, id:randomUUID(), rearmedFrom:record.id, rearmCount:priorRearmCount + 1,
           rearmedAt:timestamp, rearmedBy:session.uid, nextOpen:timestamp + 30 * minute};
         if (!await store.replace(generation, rearmed)) return {status:409};
         return {status:200, state:'rearmed', nextOpen:rearmed.nextOpen};
