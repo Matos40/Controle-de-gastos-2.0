@@ -111,6 +111,5 @@ export function createWindowController({verifyToken, readRole, store, closer, in
         return {status:503};
       }
     }catch(error){return fail(phase,safeReason(error));}
-    }
   };
 }

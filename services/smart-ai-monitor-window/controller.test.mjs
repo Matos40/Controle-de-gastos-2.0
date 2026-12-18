@@ -8,6 +8,7 @@ function fixture(options = {}) {
   let generation = 0;
   let exposed = false;
   const events = [];
+  const failures = [];
   const control = createWindowController({
     now: () => time,
     verifyToken: async (_, checkRevoked) => {
@@ -24,6 +25,7 @@ function fixture(options = {}) {
     singleUse:options.singleUse??false,
     allowRearm:options.allowRearm??false,
     recurringClosure:options.allowRearm?{job:'fixed-job',confirm:async()=>options.schedulerHealthy!==false}:undefined,
+    logger:options.logger??(entry=>failures.push(entry)),
     store: {
       read: async () => ({generation, record}),
       replace: async (expected, value) => {
@@ -60,7 +62,7 @@ function fixture(options = {}) {
   });
   return {
     call: action => control({origin:'https://matos40.github.io',token:'fixture',action}),
-    state: () => ({record, exposed}), events,
+    state: () => ({record, exposed}), events, failures,
     expire: () => { time = record.deadline; },
     advance:ms=>{time+=ms;}
   };
@@ -188,5 +190,13 @@ test('an ambiguous opening triggers independent close recovery',async()=>{
   const f=fixture({ambiguous:true});
   assert.equal((await f.call('open')).status,503);
   assert.equal(f.state().exposed,false);
+});
+
+test('503 diagnostics identify the failed controller stage without leaking data',async()=>{
+  const f=fixture({singleUse:true,allowRearm:true,schedulerHealthy:false,record:{id:'closed',state:'closed',resource:gateway,nextOpen:Number.MAX_SAFE_INTEGER,deadline:1}});
+  const result=await f.call('rearm');
+  assert.equal(result.status,503);
+  assert.deepEqual(f.failures,[{event:'monitor_window_failure',action:'rearm',stage:'rearm_scheduler_check',reason:'SCHEDULER_UNHEALTHY'}]);
+  assert.doesNotMatch(JSON.stringify(f.failures),/test|token|uid/i);
 });
 
