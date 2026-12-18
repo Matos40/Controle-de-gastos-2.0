@@ -6,11 +6,11 @@ const origin='https://controller.example.test';
 const owner='fixture-owner@example.test';
 const project='raytech-cg-producao';
 
-function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,rearmWindow,verifyDelegation,historyQuery,readState='protected'}={}){
+function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,age=10,openWindow,rearmWindow,verifyDelegation,historyQuery,readState='protected',logger}={}){
   const events=[];
   const now=Date.UTC(2026,11,8,12);
   const handle=createIapStatusHandler({
-    origin,ownerEmail:owner,now:()=>now,openWindow,rearmWindow,verifyDelegation,historyQuery,
+    origin,ownerEmail:owner,now:()=>now,openWindow,rearmWindow,verifyDelegation,historyQuery,logger,
     verifyIap:async assertion=>{
       assert.equal(assertion,'iap-test');
       return {email:iapEmail};
@@ -24,7 +24,7 @@ function fixture({role='owner',revoked=false,iapEmail=owner,sessionEmail=owner,a
         firebase:{sign_in_provider:'google.com'},email_verified:true,email:sessionEmail,auth_time:Math.floor(now/1000)-age};
     },
     readRole:async()=>role,
-    readState:async()=>{events.push('state');return readState;}
+    readState:async()=>{events.push('state');return typeof readState==='function'?readState():readState;}
   });
   const call=(headers={},method='POST',path='/api/window-status',body)=>handle(new Request(origin+path,{
     method,headers:{origin,'x-goog-iap-jwt-assertion':'iap-test','X-Raytech-Firebase-Authorization':'Bearer firebase-test',...headers},
@@ -174,5 +174,14 @@ test('history query rejects caller UID, stale role, and absent feature without f
   assert.equal((await fixture().call({'content-type':'application/json'},'POST','/api/history-query',
     {period:'1970-01'})).status,404);
   assert.equal(calls,0);
+});
+
+test('status 503 records sanitized diagnostic stage',async()=>{
+  const failures=[];
+  const f=fixture({readState:()=>{throw Error('Bearer secret-value');},logger:x=>failures.push(x)});
+  const response=await f.call();
+  assert.equal(response.status,503);
+  assert.deepEqual(failures,[{event:'iap_controller_failure',operation:'window_status',stage:'window_status_read',reason:'INTERNAL'}]);
+  assert.doesNotMatch(JSON.stringify(failures),/secret-value|fixture-owner|firebase-test/);
 });
 
