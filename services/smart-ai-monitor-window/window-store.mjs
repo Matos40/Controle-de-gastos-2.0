@@ -19,7 +19,7 @@ export function createWindowStore(request) {
       if (!record || typeof record.id !== 'string' || !Number.isSafeInteger(record.deadline) ||
           !Number.isSafeInteger(record.nextOpen) ||
           !['arming','opening','open','closing','closed'].includes(record.state) ||
-          record.rearmCount !== undefined && (!Number.isInteger(record.rearmCount) || record.rearmCount < 0 || record.rearmCount > 1) ||
+          record.rearmCount !== undefined && (!Number.isInteger(record.rearmCount) || record.rearmCount < 0 || record.rearmCount > 2) ||
           record.rearmedFrom !== undefined && typeof record.rearmedFrom !== 'string' ||
           record.rearmedAt !== undefined && !Number.isSafeInteger(record.rearmedAt) ||
           record.rearmedBy !== undefined && typeof record.rearmedBy !== 'string') {

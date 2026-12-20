@@ -27,15 +27,15 @@ test('window store preserves one-time rearm audit fields with generation CAS',as
   const store=createWindowStore(request);
   const previous=await store.read();
   assert.equal(previous.record.rearmCount,undefined); // legacy records remain readable
-  const next={...previous.record,id:'new-window',rearmedFrom:previous.record.id,rearmCount:1,rearmedAt:100,rearmedBy:'owner-uid',nextOpen:200};
+  const next={...previous.record,id:'new-window',rearmedFrom:previous.record.id,rearmCount:2,rearmedAt:100,rearmedBy:'owner-uid',nextOpen:200};
   assert.equal(await store.replace(previous.generation,next),true);
   assert.deepEqual(record,next);
-  assert.equal((await store.read()).record.rearmCount,1);
+  assert.equal((await store.read()).record.rearmCount,2);
   assert.equal(await store.replace(previous.generation,{...next,id:'stale'}),false);
 });
 
 test('window store rejects malformed or unlimited rearm counts',async()=>{
-  for(const rearmCount of [-1,2,1.5]){
+  for(const rearmCount of [-1,3,1.5]){
     const request=async url=>new URL(url).searchParams.get('alt')==='media'
       ?response(200,{id:'bad',state:'closed',deadline:1,nextOpen:1,rearmCount})
       :response(200,{generation:'1'});
