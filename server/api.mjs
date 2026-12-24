@@ -66,7 +66,7 @@ function visibleCall({ id, uid, captureId, attempt, model, format, startedAt, st
   return { id, uid, captureId, attempt, model, format, startedAt, status, httpStatus, mock, cost };
 }
 
-export function createApi({ auth, store, provider, origin, emulator = false, now = Date.now, enabled = true }) {
+export function createApi({ auth, store, provider, origin, emulator = false, now = Date.now, enabled = true, simulationProvider = null }) {
   async function claims(req) {
     const match = /^Bearer ([\w.-]{1,8192})$/.exec(req.headers.authorization ?? '');
     if (!match) throw new ApiError(401, 'AUTH_REQUIRED');
@@ -84,29 +84,29 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
     return token;
   }
 
-  async function capture(req, uid) {
+  async function capture(req, uid, runner = provider, ownerOnly = false) {
     const key = req.headers['x-raytech-gemini-key'];
-    if (!provider.mock && !/^[A-Za-z0-9_-]{15,200}$/.test(key ?? '')) throw new ApiError(400, 'KEY_REQUIRED');
+    if (!runner.mock && !/^[A-Za-z0-9_-]{15,200}$/.test(key ?? '')) throw new ApiError(400, 'KEY_REQUIRED');
     const body = await readBody(req, bodyLimit);
     if (typeof body.captureId !== 'string' || !uuidPattern.test(body.captureId)) throw new ApiError(400, 'INVALID_ID');
     const captureId = body.captureId.toLowerCase();
     const invoice = readInvoice(body);
     const format = invoice.mimeType === 'application/pdf' ? 'pdf' : 'image';
-    const admission = await store.startCapture(uid, captureId, now(), provider.mock, format);
+    const admission = await store.startCapture(uid, captureId, now(), runner.mock, format, ownerOnly);
     if (admission === 'forbidden') throw new ApiError(403, 'ACCESS_DENIED');
     if (admission === 'duplicate') throw new ApiError(409, 'DUPLICATE_CAPTURE');
 
     let status = 'failed';
     try {
-      for (const [index, model] of provider.models.entries()) {
+      for (const [index, model] of runner.models.entries()) {
         const id = randomUUID();
         const started = await store.startCall({
-          id, uid, captureId, attempt: index + 1, model, format, mock: provider.mock,
+          id, uid, captureId, attempt: index + 1, model, format, mock: runner.mock,
           startedAt: now(), status: 'started', cost: unavailable
-        });
+        }, ownerOnly);
         if (!started) throw new ApiError(403, 'ACCESS_DENIED');
         let result;
-        try { result = await provider.send(model, invoice, key); }
+        try { result = await runner.send(model, invoice, key); }
         catch { result = { status: 'unverified', retry: false, usage: null, cost: unavailable }; }
         await store.finishCall(uid, id, {
           status: result.status, finishedAt: now(), httpStatus: result.httpStatus ?? null,
@@ -114,7 +114,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
         });
         if (result.status === 'succeeded') {
           status = 'succeeded';
-          return { items: result.items, mock: provider.mock };
+          return { items: result.items, mock: runner.mock };
         }
         if (!result.retry) break;
       }
@@ -134,13 +134,20 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
     }
     const identity = await store.identity(uid);
     if (identity.profile?.blocked !== false) throw new ApiError(403, 'ACCESS_DENIED');
+    if (path === 'capture-simulated') {
+      if (identity.role !== 'owner' || !simulationProvider?.mock) throw new ApiError(403, 'SIMULATION_UNAVAILABLE');
+      return capture(req, uid, simulationProvider, true);
+    }
     if (path === 'capture') {
       if (identity.profile.plan !== 'premium' && !identity.role) throw new ApiError(403, 'ACCESS_DENIED');
       return capture(req, uid);
     }
     if (!identity.role) throw new ApiError(403, 'ACCESS_DENIED');
     await store.admitAdmin(now());
-    if (path === 'overview') return { ...await store.overview(), presenceMs: PRESENCE_MS };
+    if (path === 'overview') return {
+      ...await store.overview(), presenceMs: PRESENCE_MS,
+      ownerSimulation: identity.role === 'owner' && simulationProvider?.mock === true
+    };
     const { after, target } = await readBody(req, 1024);
     if (path === 'users') {
       if (after != null && (typeof after !== 'string' || !uidPattern.test(after))) throw new ApiError(400, 'INVALID_CURSOR');
@@ -160,7 +167,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
   }
 
   return async (req, res, pathname) => {
-    const match = /^\/api\/smart-admin\/(presence|capture|overview|users|calls)$/.exec(pathname);
+    const match = /^\/api\/smart-admin\/(presence|capture|capture-simulated|overview|users|calls)$/.exec(pathname);
     try {
       if (!match) throw new ApiError(404, 'NOT_FOUND');
       const requestOrigin = req.headers.origin;

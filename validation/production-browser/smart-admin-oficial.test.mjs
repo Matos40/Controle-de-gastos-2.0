@@ -46,7 +46,7 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
   const db = getFirestore(app);
   t.after(async () => { await db.terminate(); await deleteApp(app); });
   const fixtures = {};
-  for (const [uid, plan, role] of [['premium-browser', 'premium', null], ['admin-browser', 'free', 'admin']]) {
+  for (const [uid, plan, role] of [['premium-browser', 'premium', null], ['admin-browser', 'free', 'owner']]) {
     const email = uid + '@example.test';
     const password = 'raytech-simulacao';
     await auth.createUser({ uid, email, password, emailVerified: true });
@@ -60,7 +60,7 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
     fixtures[uid] = { uid, email, plan, role, token: (await response.json()).idToken };
   }
   const store = firestoreStore(db, { FieldPath, FieldValue });
-  const api = createApi({ auth, store, provider: mockProvider(), origin, emulator: true });
+  const api = createApi({ auth, store, provider: mockProvider(), simulationProvider: mockProvider(), origin, emulator: true });
   const server = createServer((req, res) => void api(req, res, req.url));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -70,6 +70,7 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
   const browser = await chromium.launch({ executablePath: process.env.RAYTECH_BROWSER_PATH });
   t.after(() => browser.close());
   let external = 0;
+  let simulations = 0;
   async function openWorkspace(fixture) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     t.after(() => context.close());
@@ -87,6 +88,10 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
     await context.route('**/*', async route => {
       const url = route.request().url();
       if (url.startsWith(origin + '/api/smart-admin/')) {
+        if (url.endsWith('/capture-simulated')) {
+          assert.equal(route.request().headers()['x-raytech-gemini-key'], undefined);
+          simulations++;
+        }
         const response = await route.fetch({ url: loopback + new URL(url).pathname, maxRedirects: 0 });
         return route.fulfill({ response });
       }
@@ -142,5 +147,25 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
   assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.includes('premium-browser') && row.includes('Simulação') && row.includes('Indisponível')));
   assert.equal(await admin.getByRole('cell', { name: 'Imagem', exact: true }).count(), 1);
+  await admin.getByRole('button', { name: 'Visão geral', exact: true }).click();
+  await admin.getByRole('button', { name: 'Simular captura de teste', exact: true }).click();
+  await operator.getByText('Simulação de teste. Nenhum arquivo será enviado ao Gemini.').waitFor();
+  await operator.locator('#invoiceFileInput').setInputFiles({
+    name: 'extrato-ficticio.pdf', mimeType: 'application/pdf', buffer: samplePdf()
+  });
+  await operator.getByRole('button', { name: 'Simular extração', exact: true }).click();
+  const review = operator.locator('#geminiReviewOverlay');
+  await review.getByText('Simulação de IA com lançamentos fictícios para conferência.').waitFor();
+  assert.equal(await review.getByRole('button', { name: 'Importar selecionados' }).count(), 0);
+  await review.getByRole('button', { name: 'Cancelar' }).click();
+  await operator.evaluate(() => closeOcrModal());
+  assert.equal(simulations, 1);
+  const ownerCalls = await store.history('admin-browser', null, 10);
+  assert.equal(ownerCalls.length, 1);
+  assert.equal(ownerCalls[0].format, 'pdf');
+  assert.equal(ownerCalls[0].mock, true);
+  assert.equal(ownerCalls[0].status, 'succeeded');
+  assert.equal(ownerCalls[0].cost.kind, 'unavailable');
   assert.equal(external, 0);
+
 });

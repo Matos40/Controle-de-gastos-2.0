@@ -7,6 +7,7 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldPath, FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { createApi } from './api.mjs';
+import { mockProvider } from './provider.mjs';
 import { firestoreStore } from './firestore-store.mjs';
 import { accountPath, rolePath, PRESENCE_MS, unavailable } from './usage.mjs';
 
@@ -150,9 +151,9 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   const separated = getFirestore(app, 'smart-admin-metrics-test');
   t.after(() => separated.terminate());
   const bounded = firestoreStore(separated, {
-    FieldPath, FieldValue, profiles: db, limits: { presence: 1, admin: 1, capture: 1 }
+    FieldPath, FieldValue, profiles: db, limits: { presence: 1, admin: 1, capture: 1, simulation: 1 }
   });
-  const boundedApi = createApi({ auth, store: bounded, provider, origin, emulator: true, now: Date.now });
+  const boundedApi = createApi({ auth, store: bounded, provider, origin, emulator: true, now: Date.now, simulationProvider: mockProvider() });
   const boundedServer = createServer((req, res) => boundedApi(req, res, req.url));
   boundedServer.listen(0, '127.0.0.1');
   await once(boundedServer, 'listening');
@@ -176,6 +177,21 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   assert.equal(tries, providerAttempts);
   assert.equal((await bounded.overview()).totals.captures, 1);
   assert.equal((await store.overview()).totals.captures, 2);
+
+  const simulation = { ...request, captureId: randomUUID() };
+  assert.equal((await post('capture-simulated', admin, simulation))[0], 403);
+  assert.equal((await boundedPost('capture-simulated', premium, simulation)).status, 403);
+  const simulated = await boundedPost('capture-simulated', admin, simulation);
+  assert.equal(simulated.status, 200);
+  assert.equal((await simulated.json()).mock, true);
+  assert.equal((await boundedPost('capture-simulated', admin, { ...simulation, captureId: randomUUID() })).status, 429);
+  assert.equal(tries, providerAttempts);
+  const recorded = await bounded.history(uid.admin, null, 10);
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].captureId, simulation.captureId);
+  assert.equal(recorded[0].model, 'gemini-simulado');
+  assert.equal(recorded[0].cost.kind, 'unavailable');
+  assert.equal(recorded[0].mock, true);
 
   await db.collection(rolePath).doc(uid.admin).update({ active: false });
   assert.equal((await post('overview', admin))[0], 403);

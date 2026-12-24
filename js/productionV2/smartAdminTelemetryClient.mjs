@@ -8,6 +8,7 @@ const messages = {
   KEY_REQUIRED: 'Configure sua chave Gemini em Opções.',
   INVALID_INVOICE: 'Selecione uma imagem ou PDF válido.',
   REQUEST_TOO_LARGE: 'Selecione um arquivo de até 10 MB.',
+  SIMULATION_UNAVAILABLE: 'A captura de teste está desativada ou exige uma conta Owner.',
   CAPTURE_FAILED: 'A IA não conseguiu extrair os lançamentos.',
   DUPLICATE_CAPTURE: 'Essa captura já foi enviada.',
   QUOTA_REACHED: 'O limite mensal do Smart Admin foi atingido.',
@@ -28,7 +29,7 @@ export function createSmartAdminTelemetry({ origin = telemetryOrigin, uid, getSe
     assertSession();
     const token = await session.getIdToken();
     assertSession();
-    const timeout = AbortSignal.timeout(action === 'capture' ? 90_000 : 12_000);
+    const timeout = AbortSignal.timeout(action.startsWith('capture') ? 90_000 : 12_000);
     let response;
     try {
       response = await transport(origin + '/api/smart-admin/' + action, {
@@ -55,10 +56,12 @@ export function createSmartAdminTelemetry({ origin = telemetryOrigin, uid, getSe
     overview: () => request('overview'),
     users: after => request('users', { after }),
     calls: (target, after) => request('calls', { target, after }),
-    async capture({ image, mimeType, key, signal }) {
+    async capture({ image, mimeType, key, signal, simulate = false }) {
       const session = getSession();
+      const body = { captureId: crypto.randomUUID(), image, mimeType };
+      if (simulate) return request('capture-simulated', body, { signal, session });
       const info = await request('presence', {}, { signal, session });
-      return request('capture', { captureId: crypto.randomUUID(), image, mimeType },
+      return request('capture', body,
         { key: info.mock ? null : key, signal, session });
     }
   };
