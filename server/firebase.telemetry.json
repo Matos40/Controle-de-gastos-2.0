@@ -1,0 +1,8 @@
+{
+  "firestore": [
+    {
+      "database": "smart-admin-production-v1",
+      "rules": "firestore.rules"
+    }
+  ]
+}

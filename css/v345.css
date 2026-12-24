@@ -244,3 +244,14 @@
   #smartAdminHost .raytech-monitor-paging{width:100%}
   #smartAdminHost .raytech-monitor-paging .admin-action{flex:1 1 0}
 }
+
+/* Presença e capturas do Smart Admin oficial */
+.smart-admin-telemetry .smart-admin-controls {display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.smart-admin-telemetry [aria-pressed="true"] {border-color:#67e8f9;background:#164e63}
+.smart-admin-telemetry-content {display:grid;gap:.65rem}
+.smart-admin-telemetry-content > button {justify-self:start}
+.smart-admin-telemetry .smart-admin-table-wrap {overflow-x:auto}
+.smart-admin-telemetry table {width:100%;border-collapse:collapse;text-align:left}
+.smart-admin-telemetry :is(th,td) {padding:.5rem .65rem;white-space:nowrap;border-bottom:1px solid #24465f}
+.smart-admin-telemetry td small {display:block}
+.smart-admin-telemetry td.smart-admin-online {color:#6ee7b7;font-weight:700}
