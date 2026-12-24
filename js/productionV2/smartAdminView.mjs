@@ -1,3 +1,4 @@
+import {mountSmartAdminTelemetry} from './smartAdminTelemetryView.mjs';
 import {accountLabel, filterAccounts} from './smartAdminIdentity.mjs';
 
 const keys=['minute','day','month'];
@@ -76,13 +77,15 @@ function accountAvatar(account) {
   }
   return avatar;
 }
-export function mountAdmin({api, role, uid}) {
+export function mountAdmin({api, role, uid, telemetry}) {
   const host = document.getElementById('smartAdminHost');
   const open = document.getElementById('smartAdminOpen');
   let serial = 0, alive = true;
+  let disposeTelemetry = () => {};
   let filters = {search:'',plan:'',state:'',admins:false};
   const close = () => {
     serial++;
+    disposeTelemetry();
     host.querySelectorAll('dialog[open]').forEach(d=>d.close());
     host.hidden = true;
     host.replaceChildren();
@@ -209,6 +212,7 @@ export function mountAdmin({api, role, uid}) {
   async function load(message) {
     if(!alive)return;
     const epoch = ++serial;
+    disposeTelemetry();
     host.hidden = false;
     const status = el('p', 'Carregando…');
     status.setAttribute('role', 'status');
@@ -428,7 +432,13 @@ export function mountAdmin({api, role, uid}) {
       const auditPanel = el('section', '', 'v345-audit');
       auditPanel.append(el('h3', 'Auditoria · últimos 100 registros'));
       const columns=el('div','','v3467-columns');for(const label of ['Usuário','E-mail','Função','Plano','Situação','Uso IA','Ação'])columns.append(el('span',label));
-      host.append(stats, tools, monitor, columns, rows, auditPanel);
+      host.append(stats, tools, monitor);
+      if (telemetry) {
+        const panel = mountSmartAdminTelemetry(telemetry);
+        disposeTelemetry = panel.dispose;
+        host.append(panel.element);
+      }
+      host.append(columns, rows, auditPanel);
       const labels = new Map(accounts.map(a => [a.uid, accountLabel(a)]));
       for (const event of audit) {
         if(!event||typeof event.target!=='string'||typeof event.actor!=='string'||!['free','premium'].includes(event.beforePlan)||!['free','premium'].includes(event.afterPlan)||typeof event.afterBlocked!=='boolean'){auditPanel.append(el('p','Registro de auditoria inválido.'));continue;}

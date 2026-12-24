@@ -1,3 +1,4 @@
+import {startSmartAdminPresence} from './smartAdminTelemetryClient.mjs';
 import {cloudEntitlement} from './smartPremiumPolicy.mjs';
 import {mountSmartLoginView} from './smartLoginView.mjs';
 import {mountAdmin} from './smartAdminView.mjs';
@@ -5,7 +6,8 @@ import {openSmartLoginAuth} from './smartLoginOfficialAuth.mjs';
 import {resolveWorkspaceIdentity,scopedStorage,OWNER_KEY,ORIGINAL_KEYS,resolveOfflineIdentity,cacheOfflineGrant,revokeOfflineGrant} from './smartLoginOfficialIdentity.mjs';
 const root=document.getElementById('smartLogin'),panel=document.getElementById('smartAccountApp'),raw=window.localStorage;
 let auth,active=null,generation=0,started=false,stopAccount=()=>{},stopRole=()=>{},stopAdmin=()=>{};
-let aiGrant=false;
+let aiGrant=false,stopPresence=()=>{};
+window.raytechInvoiceCapture=undefined;
 Object.defineProperty(window,'raytechCanUseInvoiceAI',{value:()=>aiGrant&&!!active&&auth?.currentUid()===active&&!window.raytechSessionRevoked&&navigator.onLine!==false});
 const notifyAI=()=>window.dispatchEvent(new Event('raytech-ai-entitlement-changed'));
 const accountBar=document.querySelector('.v345-account'),cloudProfile=document.getElementById('productionCloudProfile');
@@ -13,7 +15,7 @@ const cloudLogout=document.getElementById('productionCloudLogout');
 const paintAccountChrome=role=>{accountBar.hidden=!(['owner','admin'].includes(role)&&navigator.onLine!==false);};
 const help=document.getElementById('incomeBaseHelpToggle');
 help.addEventListener('click',()=>{const body=document.getElementById('incomeBaseHelp');body.hidden=!body.hidden;help.setAttribute('aria-expanded',String(!body.hidden));});
-const lock=()=>{accountBar.hidden=cloudProfile.hidden=true;cloudLogout.disabled=true;document.querySelector('.v345-profile')?.removeAttribute('open');document.getElementById('v345Identity').textContent='';document.getElementById('v345Avatar').replaceChildren();aiGrant=false;active=null;notifyAI();window.raytechSessionRevoked=true;window.productionCleanWorkspaceReady=false;panel.hidden=true;panel.inert=true;root.hidden=false;stopAccount();stopRole();stopAdmin();};
+const lock=()=>{accountBar.hidden=cloudProfile.hidden=true;cloudLogout.disabled=true;document.querySelector('.v345-profile')?.removeAttribute('open');document.getElementById('v345Identity').textContent='';document.getElementById('v345Avatar').replaceChildren();aiGrant=false;active=null;notifyAI();window.raytechSessionRevoked=true;window.productionCleanWorkspaceReady=false;panel.hidden=true;panel.inert=true;root.hidden=false;stopAccount();stopRole();stopAdmin();stopPresence();window.raytechInvoiceCapture=undefined;};
 const view=mountSmartLoginView(root,{signIn:()=>auth.signIn(),signOut:()=>auth.signOut(),onRetry:()=>location.reload()});
 const scripts=["./js/state.js","./js/services/storageService.js","./js/services/geminiService.js","./js/services/excelService.js","./js/ui/renderSummary.js","./js/ui/renderExpenses.js","./js/ui/renderCards.js","./js/ui/renderAnalytics.js","./js/ui/renderHistory.js","./js/app.js","./js/onboarding.js","./js/ui/categoryPicker.js"];
 async function loadScripts(){for(const path of scripts)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=path;s.onload=resolve;s.onerror=reject;document.body.appendChild(s);});}
@@ -38,6 +40,11 @@ async function observe(user){
  const entitlement=cloudEntitlement({plan:accountPlan,role,access,verified:!offlineStartup});window.raytechCloudEntitlement=entitlement;
  aiGrant=!offlineStartup&&(accountPlan==='premium'||['owner','admin'].includes(role));
  active=uid;window.raytechSessionRevoked=false;window.raytechStorage=scopedStorage(raw,identity,who=>active===who&&auth.currentUid()===who);
+ const telemetry=offlineStartup?null:auth.telemetry?.(uid);
+ if(telemetry){
+   window.raytechInvoiceCapture=options=>telemetry.capture(options);
+   stopPresence=startSmartAdminPresence(telemetry);
+ }
  const avatar=document.getElementById('v345Avatar'),label=(user.displayName||user.email||'Minha conta').trim()||'Minha conta';
  cloudProfile.hidden=cloudLogout.disabled=false;cloudProfile.classList.add('flex');
  document.getElementById('productionCloudGuest').hidden=true;
@@ -62,7 +69,7 @@ async function observe(user){
  document.addEventListener('click',event=>{if(!profile.contains(event.target))profile.open=false;});
  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&profile.open){profile.open=false;profile.querySelector('summary').focus();}});
  if(!offlineStartup&&['owner','admin'].includes(role)){
-   stopAdmin=mountAdmin({api:auth.admin(uid),role,uid});
+   stopAdmin=mountAdmin({api:auth.admin(uid),role,uid,telemetry});
    const removeAdmin=()=>{stopAdmin();role=null;paintAccountChrome(null);paintProfile();aiGrant=accountPlan==='premium';notifyAI();};
    stopRole=auth.watchRole(uid,next=>{if(next!==role){removeAdmin();try{revokeOfflineGrant(raw,uid);}catch{}lock();location.reload();}},removeAdmin);
  }

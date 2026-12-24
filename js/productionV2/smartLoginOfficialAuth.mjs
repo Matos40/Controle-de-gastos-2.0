@@ -1,4 +1,5 @@
 // Authentication only. No finance database access or writes.
+import {createSmartAdminTelemetry} from './smartAdminTelemetryClient.mjs';
 import {createMonitorPage} from './smartAdminMonitorClient.mjs';
 export async function openSmartLoginAuth({location=globalThis.location,load=()=>import('./config.mjs'),sdk=()=>Promise.all([import('../../vendor/firebase/app.mjs'),import('../../vendor/firebase/auth.mjs')])}={}){
  const {PRODUCTION_CONFIG,requireProductionConfig}=await load();
@@ -30,5 +31,6 @@ export async function openSmartLoginAuth({location=globalThis.location,load=()=>
  const audit=fire.doc(fire.collection(db,'raytechAdminAuditV334'));guard(uid);
  tx.update(ref,{...fields,lastAudit:audit.id});tx.set(audit,{...event,at:fire.serverTimestamp()});});}});
  const access=async uid=>{guard(uid);const s=await fire.getDocFromServer(fire.doc(db,'raytechProductionAccessV2',uid));guard(uid);return s.data();};
- return Object.freeze({admin,role,account,watchAccount,watchRole,access,currentUid:()=>auth.currentUser?.uid??null,profile,onSession:(fn,error)=>authSdk.onAuthStateChanged(auth,fn,error),signIn:()=>authSdk.signInWithPopup(auth,new authSdk.GoogleAuthProvider()),signOut:()=>authSdk.signOut(auth)});
+ const telemetry=uid=>createSmartAdminTelemetry({uid,getSession:()=>auth.currentUser});
+ return Object.freeze({admin,telemetry,role,account,watchAccount,watchRole,access,currentUid:()=>auth.currentUser?.uid??null,profile,onSession:(fn,error)=>authSdk.onAuthStateChanged(auth,fn,error),signIn:()=>authSdk.signInWithPopup(auth,new authSdk.GoogleAuthProvider()),signOut:()=>authSdk.signOut(auth)});
 }
