@@ -51,10 +51,12 @@ const metrics = metricsDatabase === '(default)' ? getFirestore(metricsApp) : get
 const limits = official ? {
   presence: 30_000,
   capture: 150,
+  simulation: 1,
   admin: 800
 } : undefined;
 const store = firestoreStore(metrics, { FieldPath, FieldValue, profiles, limits });
-const api = createApi({ auth: getAuth(app), store, provider, origin, emulator, enabled });
+const simulationProvider = process.env.SMART_ADMIN_OWNER_SIMULATION === 'true' ? mockProvider() : null;
+const api = createApi({ auth: getAuth(app), store, provider, origin, emulator, enabled, simulationProvider });
 createServer({ requestTimeout: 30_000 }, (req, res) => {
   const path = URL.parse(req.url, 'http://localhost')?.pathname;
   if (path?.startsWith('/api/smart-admin/')) {

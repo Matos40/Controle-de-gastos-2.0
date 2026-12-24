@@ -1,5 +1,6 @@
 /* Leitura de faturas/prints com Gemini e eventos de colar/arrastar imagens. */
 let invoiceImageMimeType = "image/png";
+let invoiceSimulation = false;
 let invoiceGeneration = 0, invoiceBusy = false, invoiceAbort = null;
 const PDF_LIMIT = 10 * 1024 * 1024;
 let cancelInvoiceReview = null;
@@ -147,14 +148,31 @@ function updateApiKeyStatusBadge() {
   }
 }
 
-function openOcrModal() {
+function paintInvoiceMode() {
+  document.getElementById('ocrSimulationNotice')?.classList.toggle('hidden', !invoiceSimulation);
+  const label = document.getElementById('ocrProcessLabel');
+  if (label) label.textContent = invoiceSimulation ? 'Simular extração' : 'Extrair Gastos com IA';
+}
+
+function openOcrModal({ simulate = false } = {}) {
   if(!requireInvoiceAI())return;
+  if (simulate === true) {
+    if (!document.getElementById('ocrSimulationNotice')) {
+      showToast('Atualize o aplicativo para iniciar a captura simulada.', 'error');
+      return;
+    }
+    clearOcrState();
+    invoiceSimulation = true;
+  }
+  paintInvoiceMode();
   document.getElementById('ocrModal').classList.remove('hidden');
   updateApiKeyStatusBadge();
 }
 
 function closeOcrModal() {
   document.getElementById('ocrModal').classList.add('hidden');
+  invoiceSimulation = false;
+  paintInvoiceMode();
   clearOcrState();
 }
 
@@ -202,7 +220,7 @@ async function loadAndPreviewInvoice(file) {
     previewImg.classList.toggle('hidden', pdf);
     if (!pdf) previewImg.src = fullBase64;
     document.getElementById('ocrPdfPreview').classList.toggle('hidden', !pdf);
-    document.getElementById('ocrPdfPrivacy').classList.toggle('hidden', !pdf);
+    document.getElementById('ocrPdfPrivacy').classList.toggle('hidden', !pdf || invoiceSimulation);
     document.getElementById('ocrPreviewContainer').classList.remove('hidden');
     document.getElementById('ocrProcessBtn').disabled = false;
     document.getElementById('ocrImageInfo').textContent = `${file.name || 'Imagem colada'} (${Math.round(file.size / 1024)} KB)`;
@@ -223,11 +241,18 @@ async function processInvoiceWithGemini() {
   }
 
   const managedCapture = window.raytechInvoiceCapture;
-  const apiKey = getStoredApiKey();
+  const simulate = invoiceSimulation;
+  const apiKey = simulate ? '' : getStoredApiKey();
   const ocrLoading = document.getElementById('ocrLoading');
   const ocrLoadingText = document.getElementById('ocrLoadingText');
   const ocrErrorBox = document.getElementById('ocrErrorBox');
   const processBtn = document.getElementById('ocrProcessBtn');
+
+  if (simulate && !managedCapture) {
+    ocrErrorBox.textContent = 'O serviço de simulação está indisponível.';
+    ocrErrorBox.classList.remove('hidden');
+    return;
+  }
 
   if (!managedCapture && !apiKey) {
     ocrErrorBox.innerHTML = `<strong>Chave da API não encontrada!</strong><br>Você pode encontrar e gerar sua chave gratuita da API do Gemini acessando o <a href="https://aistudio.google.com/apikey" target="_blank" class="underline text-amber-400 font-bold">Google AI Studio</a>. Depois, cadastre-a no menu superior em <strong>Opções > Chave API</strong>.`;
@@ -381,10 +406,11 @@ async function processInvoiceWithGemini() {
     assertCurrent();
     const result = managedCapture
       ? await managedCapture({
-        image: base64InvoiceImage, mimeType: invoiceImageMimeType, key: apiKey, signal: controller.signal
+        image: base64InvoiceImage, mimeType: invoiceImageMimeType, key: apiKey, signal: controller.signal, simulate
       })
       : { items: await readInvoiceDirectly(), mock: false };
     assertCurrent();
+    if (simulate && result.mock !== true) throw Error('A resposta não foi identificada como simulação.');
     const extractedItems = result.items;
     if (!Array.isArray(extractedItems) || extractedItems.length === 0) {
       throw new Error('Nenhum item detectado na fatura.');

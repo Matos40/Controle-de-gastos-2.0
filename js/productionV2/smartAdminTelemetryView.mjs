@@ -63,7 +63,7 @@ function paintAccount(parent, account) {
     'Último acesso · ' + time(account.lastAccess)].filter(Boolean).join(' · '));
 }
 
-export function mountSmartAdminTelemetry(client) {
+export function mountSmartAdminTelemetry(client, simulate) {
   const section = document.createElement('details');
   section.className = 'v3467-ai smart-admin-telemetry';
   add(section, 'summary', 'Presença e capturas');
@@ -98,6 +98,7 @@ export function mountSmartAdminTelemetry(client) {
       notice.textContent = '';
       if (action === 'overview') {
         metrics(content, data.totals, data.accounts);
+        if (data.ownerSimulation === true) button(content, 'Simular captura de teste', simulate);
         add(content, 'p', 'A presença expira em ' + data.presenceMs / 1000 + ' segundos. Consulte a aba Usuários.');
         add(content, 'p', 'A contagem começa com a ativação do Smart Admin. Capturas podem gerar várias tentativas. Estimativas em USD usam a tabela de referência configurada.');
         return;

@@ -434,7 +434,10 @@ export function mountAdmin({api, role, uid, telemetry}) {
       const columns=el('div','','v3467-columns');for(const label of ['Usuário','E-mail','Função','Plano','Situação','Uso IA','Ação'])columns.append(el('span',label));
       host.append(stats, tools, monitor);
       if (telemetry) {
-        const panel = mountSmartAdminTelemetry(telemetry);
+        const panel = mountSmartAdminTelemetry(telemetry, () => {
+          close();
+          window.openOcrModal?.({ simulate: true });
+        });
         disposeTelemetry = panel.dispose;
         host.append(panel.element);
       }

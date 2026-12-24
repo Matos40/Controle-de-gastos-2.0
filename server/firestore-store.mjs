@@ -32,8 +32,8 @@ export function firestoreStore(db, { FieldPath, FieldValue, profiles = db, limit
     tx.set(ref, { used: used + 1 });
   }
 
-  function mayCapture({ profile, role }) {
-    return profile?.blocked === false && (profile.plan === 'premium' || Boolean(role));
+  function mayCapture({ profile, role }, ownerOnly) {
+    return profile?.blocked === false && (ownerOnly ? role === 'owner' : profile.plan === 'premium' || Boolean(role));
   }
 
   async function withIdentity(uid, action) {
@@ -59,12 +59,12 @@ export function firestoreStore(db, { FieldPath, FieldValue, profiles = db, limit
         return { role, plan: profile.plan, now };
       });
     },
-    async startCapture(uid, id, now, mock, format) {
+    async startCapture(uid, id, now, mock, format, ownerOnly = false) {
       const ref = capture(uid, id);
       return withIdentity(uid, async (tx, accountInfo) => {
-        if (!mayCapture(accountInfo)) return 'forbidden';
+        if (!mayCapture(accountInfo, ownerOnly)) return 'forbidden';
         if ((await tx.get(ref)).exists) return 'duplicate';
-        await reserve(tx, 'capture', now);
+        await reserve(tx, ownerOnly ? 'simulation' : 'capture', now);
         tx.create(ref, { uid, startedAt: now, status: 'started', mock, format });
         increment(tx, uid, { captures: 1 });
         return 'accepted';
@@ -73,9 +73,9 @@ export function firestoreStore(db, { FieldPath, FieldValue, profiles = db, limit
     async endCapture(uid, id, status) {
       await capture(uid, id).update({ status });
     },
-    async startCall({ id, uid, ...fields }) {
+    async startCall({ id, uid, ...fields }, ownerOnly = false) {
       return withIdentity(uid, async (tx, accountInfo) => {
-        if (!mayCapture(accountInfo)) return false;
+        if (!mayCapture(accountInfo, ownerOnly)) return false;
         tx.create(call(id), { uid, ...fields });
         increment(tx, uid, { calls: 1, unavailable: 1 });
         return true;

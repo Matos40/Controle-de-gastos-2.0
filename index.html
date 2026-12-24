@@ -855,6 +855,8 @@
           <span class="text-xs text-slate-400 mt-1 pointer-events-none">PDF até 10 MB, PNG, JPG, WEBP ou imagem colada (Ctrl + V)</span>
         </label>
 
+        <p id="ocrSimulationNotice" class="hidden text-sm font-semibold text-cyan-200" role="status">Simulação de teste. Nenhum arquivo será enviado ao Gemini.</p>
+
         <!-- Preview da Imagem Selecionada -->
         <div id="ocrPreviewContainer" class="hidden flex-col items-center gap-3 p-3 bg-slate-950 rounded-xl border border-slate-800">
           <img id="ocrImagePreview" src="" alt="Print da fatura" class="max-h-56 rounded-lg object-contain border border-slate-800 shadow">
@@ -885,7 +887,7 @@
             onclick="processInvoiceWithGemini()"
             class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-purple-950/50"
           >
-            <i class="fa-solid fa-magnifying-glass-dollar"></i> Extrair Gastos com IA
+            <i class="fa-solid fa-magnifying-glass-dollar" aria-hidden="true"></i> <span id="ocrProcessLabel">Extrair Gastos com IA</span>
           </button>
         </div>
       </div>
