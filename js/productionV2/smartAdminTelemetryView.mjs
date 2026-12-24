@@ -159,8 +159,8 @@ export function mountSmartAdminTelemetry(client) {
     else request++;
   });
   const timer = setInterval(() => {
-    if (section.open && !document.hidden && !content.contains(document.activeElement)) void load(current, true);
-  }, 30_000);
+    if (current.action === 'users' && !current.target && section.open && !document.hidden && !content.contains(document.activeElement)) void load(current, true);
+  }, 45_000);
   return {
     element: section,
     dispose() {

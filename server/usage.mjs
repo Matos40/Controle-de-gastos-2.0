@@ -1,3 +1,5 @@
+export class QuotaReached extends Error {}
+
 export const PRESENCE_MS = 150_000;
 export const PAGE_SIZE = 25;
 export const accountPath = 'raytechAccountsV334';

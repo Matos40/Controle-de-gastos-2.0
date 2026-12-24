@@ -147,6 +147,36 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   clock = history.account.lastAccess + PRESENCE_MS;
   const [, after] = await post('users', admin);
   assert.equal(after.rows.find(row => row.uid === uid.premium).online, false);
+  const separated = getFirestore(app, 'smart-admin-metrics-test');
+  t.after(() => separated.terminate());
+  const bounded = firestoreStore(separated, {
+    FieldPath, FieldValue, profiles: db, limits: { presence: 1, admin: 1, capture: 1 }
+  });
+  const boundedApi = createApi({ auth, store: bounded, provider, origin, emulator: true, now: Date.now });
+  const boundedServer = createServer((req, res) => boundedApi(req, res, req.url));
+  boundedServer.listen(0, '127.0.0.1');
+  await once(boundedServer, 'listening');
+  t.after(() => boundedServer.close());
+  async function boundedPost(path, token, body = {}, headers = {}) {
+    return fetch('http://127.0.0.1:' + boundedServer.address().port + '/api/smart-admin/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...headers },
+      body: JSON.stringify(body)
+    });
+  }
+  assert.equal((await boundedPost('presence', premium)).status, 200);
+  assert.equal((await boundedPost('presence', premium)).status, 200);
+  assert.equal((await boundedPost('presence', free)).status, 429);
+  assert.equal((await boundedPost('overview', admin)).status, 200);
+  assert.equal((await boundedPost('overview', admin)).status, 429);
+  const isolatedCapture = { ...request, captureId: randomUUID() };
+  assert.equal((await boundedPost('capture', premium, isolatedCapture, options.headers)).status, 200);
+  const providerAttempts = tries;
+  assert.equal((await boundedPost('capture', premium, { ...request, captureId: randomUUID() }, options.headers)).status, 429);
+  assert.equal(tries, providerAttempts);
+  assert.equal((await bounded.overview()).totals.captures, 1);
+  assert.equal((await store.overview()).totals.captures, 2);
+
   await db.collection(rolePath).doc(uid.admin).update({ active: false });
   assert.equal((await post('overview', admin))[0], 403);
   await auth.updateUser(uid.premium, { disabled: true });

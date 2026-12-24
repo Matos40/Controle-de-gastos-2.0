@@ -1,5 +1,5 @@
-// A publicação do gateway e a ativação são passos separados.
-export const telemetryOrigin = null;
+// Gateway oficial de telemetria. O desligamento operacional fica no serviço.
+export const telemetryOrigin = 'https://raytech-smart-admin-oficial-761761828111.us-central1.run.app';
 
 const messages = {
   AUTH_REQUIRED: 'Entre na conta do Raytech para continuar.',
@@ -10,6 +10,8 @@ const messages = {
   REQUEST_TOO_LARGE: 'Selecione um arquivo de até 10 MB.',
   CAPTURE_FAILED: 'A IA não conseguiu extrair os lançamentos.',
   DUPLICATE_CAPTURE: 'Essa captura já foi enviada.',
+  QUOTA_REACHED: 'O limite mensal do Smart Admin foi atingido.',
+  SUSPENDED: 'O gateway do Smart Admin está suspenso.',
   SERVICE_UNAVAILABLE: 'Serviço temporariamente indisponível.'
 };
 

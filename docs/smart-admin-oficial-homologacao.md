@@ -23,6 +23,14 @@ Os ensaios usam as portas 9189 e 8180 e mantêm as métricas no emulador. O test
 
 ## Configuração do gateway
 
-A origem da telemetria está desativada no código do cliente. Para ativar em uma publicação futura, configure um gateway HTTPS e defina `telemetryOrigin` em `js/productionV2/smartAdminTelemetryClient.mjs`. Atualize também o inventário do service worker. Configure o gateway com o projeto Firebase e a origem exata do cliente. Para o projeto `raytech-cg-producao`, a origem aceita é `https://matos40.github.io`. O gateway usa o Firebase Admin SDK, o índice em `server/firestore.indexes.json` e coleções de métricas privadas. As regras de `server/firestore.rules` servem aos emuladores.
+O cliente lê a origem HTTPS do gateway em `telemetryOrigin` no módulo `js/productionV2/smartAdminTelemetryClient.mjs`. Alterações nessa origem exigem atualizar o inventário do service worker. Configure o gateway com o projeto Firebase e a origem exata do cliente. Para o projeto `raytech-cg-producao`, a origem aceita é `https://matos40.github.io`. O gateway usa o Firebase Admin SDK, o índice em `server/firestore.indexes.json` e coleções de métricas privadas. As regras de `server/firestore.rules` servem aos emuladores.
 
 O gateway registra contagens e metadados operacionais, incluindo o formato do arquivo e as tentativas por captura. Em modo Gemini real, a chave do usuário e o arquivo são encaminhados em memória. Mantenha corpos e cabeçalhos fora dos logs. O provedor padrão é simulado. O modo Gemini exige seleção explícita de até três modelos de visão e usa a tabela de referência configurada para estimar custos quando houver contagens de tokens compatíveis. Custos cobrados pelo provedor exigem uma fonte de faturamento por chamada para aparecer como confirmados.
+
+## Operação em produção
+
+O gateway usa uma identidade exclusiva no Cloud Run do projeto `raytech-3d`. O cadastro e a verificação de sessão ficam no Firebase oficial `raytech-cg-producao`. O gateway lê o cadastro oficial e grava somente em `raytech-3d/smart-admin-production-v1`. As regras de `server/firebase.telemetry.json` bloqueiam clientes diretos apenas nesse banco de métricas.
+
+A admissão mensal no gateway tem limites de 30.000 renovações de presença, 150 capturas e 800 consultas administrativas. Os contadores ficam no banco de métricas e separam os meses em UTC. O Cloud Run tem mínimo zero e máximo de uma instância. O alerta de referência de R$ 5/mês filtra o rótulo `raytech-purpose=smart-admin-prod` e avisa a 50%, 80% e 100% do gasto observado. O alerta não interrompe o serviço automaticamente e pode não incluir custos auxiliares sem o rótulo.
+
+Para suspender novas operações, defina `SMART_ADMIN_ENABLED=false` apenas no gateway da telemetria e confira a resposta HTTP 410. Para retirar a integração do app oficial, volte a origem do cliente para `null` e publique o inventário atualizado do service worker. Ambos os procedimentos preservam o histórico existente. A verificação de lançamento usa o provedor simulado nos emuladores e consultas autenticadas ou de autorização na produção, sem extração paga.

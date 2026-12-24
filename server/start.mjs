@@ -8,9 +8,13 @@ import { geminiProvider, mockProvider, readTariffs } from './provider.mjs';
 
 const projectId = process.env.SMART_ADMIN_PROJECT ?? 'demo-raytech-smart-admin-oficial';
 const emulator = projectId === 'demo-raytech-smart-admin-oficial';
-const projectAllowed = emulator || ['raytech-cg-homologacao', 'raytech-cg-producao'].includes(projectId);
+const official = projectId === 'raytech-cg-producao';
+const projectAllowed = emulator || official || projectId === 'raytech-cg-homologacao';
+const metricsProject = process.env.SMART_ADMIN_METRICS_PROJECT ?? projectId;
+const metricsDatabase = process.env.SMART_ADMIN_METRICS_DATABASE ?? '(default)';
+const enabled = !official || process.env.SMART_ADMIN_ENABLED === 'true';
 const host = process.env.SMART_ADMIN_HOST ?? '127.0.0.1';
-const port = Number(process.env.SMART_ADMIN_PORT ?? 4183);
+const port = Number(process.env.SMART_ADMIN_PORT ?? process.env.PORT ?? 4183);
 const origin = process.env.SMART_ADMIN_ORIGIN ?? (emulator ? 'http://localhost:' + port : '');
 const mode = process.env.SMART_ADMIN_PROVIDER ?? 'mock';
 const parsedOrigin = URL.parse(origin);
@@ -18,12 +22,13 @@ const localOrigin = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
 
 if (!projectAllowed || !parsedOrigin || parsedOrigin.origin !== origin ||
     (!emulator && parsedOrigin.protocol !== 'https:') ||
-    (projectId === 'raytech-cg-producao' && origin !== 'https://matos40.github.io') ||
+    (official && (origin !== 'https://matos40.github.io' || metricsProject !== 'raytech-3d' ||
+      metricsDatabase !== 'smart-admin-production-v1')) ||
     !['mock', 'gemini'].includes(mode)) {
   throw Error('Configuração do Smart Admin inválida');
 }
 if (emulator) {
-  if (!['localhost', '127.0.0.1'].includes(host) || !localOrigin || mode !== 'mock') {
+  if (!['localhost', '127.0.0.1'].includes(host) || !localOrigin || mode !== 'mock' || metricsProject !== projectId) {
     throw Error('O emulador exige loopback e provedor simulado');
   }
   process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9189';
@@ -40,8 +45,16 @@ const provider = mode === 'gemini'
   ? geminiProvider({ models, tariffs: readTariffs(process.env.SMART_ADMIN_GEMINI_TARIFFS) })
   : mockProvider();
 const app = initializeApp({ projectId });
-const store = firestoreStore(getFirestore(app), { FieldPath, FieldValue });
-const api = createApi({ auth: getAuth(app), store, provider, origin, emulator });
+const metricsApp = metricsProject === projectId ? app : initializeApp({ projectId: metricsProject }, 'metrics');
+const profiles = getFirestore(app);
+const metrics = metricsDatabase === '(default)' ? getFirestore(metricsApp) : getFirestore(metricsApp, metricsDatabase);
+const limits = official ? {
+  presence: 30_000,
+  capture: 150,
+  admin: 800
+} : undefined;
+const store = firestoreStore(metrics, { FieldPath, FieldValue, profiles, limits });
+const api = createApi({ auth: getAuth(app), store, provider, origin, emulator, enabled });
 createServer({ requestTimeout: 30_000 }, (req, res) => {
   const path = URL.parse(req.url, 'http://localhost')?.pathname;
   if (path?.startsWith('/api/smart-admin/')) {

@@ -1,12 +1,12 @@
-import { accountPath, rolePath, emptyTotals, costDelta, operatorRole } from './usage.mjs';
+import { accountPath, rolePath, emptyTotals, costDelta, operatorRole, timeMillis, QuotaReached } from './usage.mjs';
 
 const usageUsers = 'raytechSmartAdminUsers';
 const captures = 'raytechSmartAdminCaptures';
 const calls = 'raytechSmartAdminCalls';
 
-export function firestoreStore(db, { FieldPath, FieldValue }) {
-  const account = uid => db.collection(accountPath).doc(uid);
-  const role = uid => db.collection(rolePath).doc(uid);
+export function firestoreStore(db, { FieldPath, FieldValue, profiles = db, limits }) {
+  const account = uid => profiles.collection(accountPath).doc(uid);
+  const role = uid => profiles.collection(rolePath).doc(uid);
   const user = uid => db.collection(usageUsers).doc(uid);
   const global = db.collection('raytechSmartAdminTotals').doc('all');
   const capture = (uid, id) => db.collection(captures).doc(uid + '_' + id);
@@ -18,30 +18,53 @@ export function firestoreStore(db, { FieldPath, FieldValue }) {
     for (const ref of [user(uid), global]) tx.set(ref, { totals }, { merge: true });
   }
 
-  async function ensureCanCapture(tx, uid) {
-    const [profile, grant] = await tx.getAll(account(uid), role(uid));
-    if (data(profile)?.blocked !== false) return false;
-    return data(profile).plan === 'premium' || Boolean(operatorRole(data(grant)));
+  async function identity(uid, reader = profiles) {
+    const [profile, grant] = await reader.getAll(account(uid), role(uid));
+    return { profile: data(profile), role: operatorRole(data(grant)) };
+  }
+
+  async function reserve(tx, kind, now) {
+    if (!limits) return;
+    const month = new Date(now).toISOString().slice(0, 7);
+    const ref = db.collection('raytechSmartAdminAdmission').doc(month + '_' + kind);
+    const used = data(await tx.get(ref))?.used ?? 0;
+    if (!Number.isSafeInteger(used) || used < 0 || used >= limits[kind]) throw new QuotaReached();
+    tx.set(ref, { used: used + 1 });
+  }
+
+  function mayCapture({ profile, role }) {
+    return profile?.blocked === false && (profile.plan === 'premium' || Boolean(role));
+  }
+
+  async function withIdentity(uid, action) {
+    // A coleção de cadastro fica no projeto oficial. Uma transação só abrange um banco.
+    const remote = profiles === db ? null : await identity(uid);
+    return db.runTransaction(async tx => action(tx, remote ?? await identity(uid, tx)));
   }
 
   return {
-    async identity(uid) {
-      const [profile, grant] = await db.getAll(account(uid), role(uid));
-      return { profile: data(profile), role: operatorRole(data(grant)) };
+    identity,
+    async admitAdmin(now) {
+      if (limits) await db.runTransaction(tx => reserve(tx, 'admin', now));
     },
     async presence(uid, now) {
-      return db.runTransaction(async tx => {
-        const [profile, grant] = await tx.getAll(account(uid), role(uid));
-        if (data(profile)?.blocked !== false) return null;
-        tx.set(user(uid), { lastSeen: FieldValue.serverTimestamp() }, { merge: true });
-        return { role: operatorRole(data(grant)), plan: data(profile).plan, now };
+      return withIdentity(uid, async (tx, { profile, role }) => {
+        if (profile?.blocked !== false) return null;
+        const ref = user(uid);
+        const lastSeen = timeMillis(data(await tx.get(ref))?.lastSeen);
+        if (lastSeen === null || now - lastSeen >= 45_000) {
+          await reserve(tx, 'presence', now);
+          tx.set(ref, { lastSeen: FieldValue.serverTimestamp() }, { merge: true });
+        }
+        return { role, plan: profile.plan, now };
       });
     },
     async startCapture(uid, id, now, mock, format) {
       const ref = capture(uid, id);
-      return db.runTransaction(async tx => {
-        if (!await ensureCanCapture(tx, uid)) return 'forbidden';
+      return withIdentity(uid, async (tx, accountInfo) => {
+        if (!mayCapture(accountInfo)) return 'forbidden';
         if ((await tx.get(ref)).exists) return 'duplicate';
+        await reserve(tx, 'capture', now);
         tx.create(ref, { uid, startedAt: now, status: 'started', mock, format });
         increment(tx, uid, { captures: 1 });
         return 'accepted';
@@ -51,8 +74,8 @@ export function firestoreStore(db, { FieldPath, FieldValue }) {
       await capture(uid, id).update({ status });
     },
     async startCall({ id, uid, ...fields }) {
-      return db.runTransaction(async tx => {
-        if (!await ensureCanCapture(tx, uid)) return false;
+      return withIdentity(uid, async (tx, accountInfo) => {
+        if (!mayCapture(accountInfo)) return false;
         tx.create(call(id), { uid, ...fields });
         increment(tx, uid, { calls: 1, unavailable: 1 });
         return true;
@@ -68,18 +91,18 @@ export function firestoreStore(db, { FieldPath, FieldValue }) {
       });
     },
     async overview() {
-      const [summary, count] = await Promise.all([global.get(), db.collection(accountPath).count().get()]);
+      const [summary, count] = await Promise.all([global.get(), profiles.collection(accountPath).count().get()]);
       return { accounts: count.data().count, totals: { ...emptyTotals(), ...data(summary)?.totals } };
     },
     async users(after, limit) {
-      let query = db.collection(accountPath).orderBy(FieldPath.documentId()).limit(limit);
+      let query = profiles.collection(accountPath).orderBy(FieldPath.documentId()).limit(limit);
       if (after) query = query.startAfter(after);
       const { docs } = await query.get();
       const summaries = docs.length ? await db.getAll(...docs.map(doc => user(doc.id))) : [];
       return docs.map((doc, index) => ({ uid: doc.id, profile: data(doc), summary: data(summaries[index]) }));
     },
     async user(uid) {
-      const [profile, summary] = await db.getAll(account(uid), user(uid));
+      const [profile, summary] = await Promise.all([account(uid).get(), user(uid).get()]);
       return profile.exists ? { uid, profile: data(profile), summary: data(summary) } : null;
     },
     async history(uid, after, limit) {

@@ -1,0 +1,10 @@
+*
+!.gcloudignore
+!Dockerfile
+!package.json
+!package-lock.json
+!api.mjs
+!firestore-store.mjs
+!provider.mjs
+!start.mjs
+!usage.mjs

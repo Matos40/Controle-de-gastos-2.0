@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PAGE_SIZE, PRESENCE_MS, publicAccount, unavailable } from './usage.mjs';
+import { PAGE_SIZE, PRESENCE_MS, publicAccount, QuotaReached, unavailable } from './usage.mjs';
 
 const uidPattern = /^[\w-]{1,128}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -66,7 +66,7 @@ function visibleCall({ id, uid, captureId, attempt, model, format, startedAt, st
   return { id, uid, captureId, attempt, model, format, startedAt, status, httpStatus, mock, cost };
 }
 
-export function createApi({ auth, store, provider, origin, emulator = false, now = Date.now }) {
+export function createApi({ auth, store, provider, origin, emulator = false, now = Date.now, enabled = true }) {
   async function claims(req) {
     const match = /^Bearer ([\w.-]{1,8192})$/.exec(req.headers.authorization ?? '');
     if (!match) throw new ApiError(401, 'AUTH_REQUIRED');
@@ -139,6 +139,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
       return capture(req, uid);
     }
     if (!identity.role) throw new ApiError(403, 'ACCESS_DENIED');
+    await store.admitAdmin(now());
     if (path === 'overview') return { ...await store.overview(), presenceMs: PRESENCE_MS };
     const { after, target } = await readBody(req, 1024);
     if (path === 'users') {
@@ -178,6 +179,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
         return;
       }
       if (req.method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED');
+      if (!enabled) throw new ApiError(410, 'SUSPENDED');
       json(res, 200, await route(req, match[1]));
     } catch (error) {
       if (error.status === 413) {
@@ -185,6 +187,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
         req.resume();
       }
       if (error instanceof ApiError) json(res, error.status, { error: error.message });
+      else if (error instanceof QuotaReached) json(res, 429, { error: 'QUOTA_REACHED' });
       else {
         // Erros do SDK ou do provedor podem conter cabeçalhos ou conteúdo.
         json(res, 503, { error: 'SERVICE_UNAVAILABLE' });
