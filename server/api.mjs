@@ -3,6 +3,7 @@ import { PAGE_SIZE, PRESENCE_MS, publicAccount, QuotaReached, unavailable } from
 
 const uidPattern = /^[\w-]{1,128}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const geminiKeyPattern = /^(?:[A-Za-z0-9_-]{15,200}|AQ\.[A-Za-z0-9_-]{15,197})$/;
 const imageLimit = 10 * 1024 * 1024;
 const bodyLimit = Math.ceil(imageLimit / 3) * 4 + 512;
 const types = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
@@ -86,7 +87,7 @@ export function createApi({ auth, store, provider, origin, emulator = false, now
 
   async function capture(req, uid, runner = provider, ownerOnly = false) {
     const key = req.headers['x-raytech-gemini-key'];
-    if (!runner.mock && !/^[A-Za-z0-9_-]{15,200}$/.test(key ?? '')) throw new ApiError(400, 'KEY_REQUIRED');
+    if (!runner.mock && !geminiKeyPattern.test(key ?? '')) throw new ApiError(400, 'KEY_REQUIRED');
     const body = await readBody(req, bodyLimit);
     if (typeof body.captureId !== 'string' || !uuidPattern.test(body.captureId)) throw new ApiError(400, 'INVALID_ID');
     const captureId = body.captureId.toLowerCase();

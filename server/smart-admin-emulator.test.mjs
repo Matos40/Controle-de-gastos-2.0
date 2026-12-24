@@ -98,9 +98,13 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   assert.equal((await post('overview', admin))[1].totals.calls, 0);
 
   const request = { captureId: randomUUID(), image, mimeType: 'image/png' };
-  const key = 'key-test-kept-in-memory';
+  const key = 'AQ.key-test-kept-in-memory';
+  const legacyKey = 'legacy-key-test-kept-in-memory';
   const options = { headers: { 'X-Raytech-Gemini-Key': key } };
   assert.equal((await post('capture', free, request, options))[0], 403);
+  assert.equal((await post('capture', premium, request, {
+    headers: { 'X-Raytech-Gemini-Key': 'invalid.key-test-kept-in-memory' }
+  }))[0], 400);
   assert.equal((await post('capture', premium, { ...request, image: 'AAAA' }, options))[0], 400);
   const outcomes = await Promise.all([post('capture', premium, request, options), post('capture', premium, request, options)]);
   assert.deepEqual(outcomes.map(([status]) => status).sort(), [200, 409]);
@@ -137,7 +141,7 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   for (const collection of ['raytechSmartAdminUsers', 'raytechSmartAdminCalls', 'raytechSmartAdminCaptures', 'raytechSmartAdminTotals']) {
     const rows = (await db.collection(collection).get()).docs;
     const serialized = JSON.stringify(rows.map(row => row.data()));
-    for (const sensitive of [image, pdf, key, 'fixture-sensitive', admin, premium]) assert.equal(serialized.includes(sensitive), false);
+    for (const sensitive of [image, pdf, key, legacyKey, 'fixture-sensitive', admin, premium]) assert.equal(serialized.includes(sensitive), false);
   }
   const direct = await fetch('http://127.0.0.1:8180/v1/projects/' + projectId +
     '/databases/(default)/documents/raytechSmartAdminCalls/' + history.rows[0].id, {
@@ -171,7 +175,7 @@ test('Smart Admin routes with emulator Auth, Firestore transactions and a simula
   assert.equal((await boundedPost('overview', admin)).status, 200);
   assert.equal((await boundedPost('overview', admin)).status, 429);
   const isolatedCapture = { ...request, captureId: randomUUID() };
-  assert.equal((await boundedPost('capture', premium, isolatedCapture, options.headers)).status, 200);
+  assert.equal((await boundedPost('capture', premium, isolatedCapture, { 'X-Raytech-Gemini-Key': legacyKey })).status, 200);
   const providerAttempts = tries;
   assert.equal((await boundedPost('capture', premium, { ...request, captureId: randomUUID() }, options.headers)).status, 429);
   assert.equal(tries, providerAttempts);

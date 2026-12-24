@@ -1,6 +1,7 @@
 /* Leitura de faturas/prints com Gemini e eventos de colar/arrastar imagens. */
 let invoiceImageMimeType = "image/png";
 let invoiceSimulation = false;
+let invoiceTemporaryKey = null;
 let invoiceGeneration = 0, invoiceBusy = false, invoiceAbort = null;
 const PDF_LIMIT = 10 * 1024 * 1024;
 let cancelInvoiceReview = null;
@@ -116,11 +117,31 @@ function openApiKeyModal() {
   if(!requireInvoiceAI())return;
   const input = document.getElementById('geminiApiKeyInput');
   input.value = (globalThis.raytechStorage??globalThis.localStorage).getItem(STORAGE_GEMINI_KEY) || DEFAULT_API_KEY;
+  const useOnce = document.getElementById('geminiUseOnce');
+  if (useOnce) {
+    useOnce.hidden = window.raytechCanUseTemporaryInvoiceKey?.() !== true;
+    useOnce.open = false;
+    document.getElementById('geminiTemporaryKeyInput').value = '';
+  }
   document.getElementById('apiKeyModal').classList.remove('hidden');
 }
 
 function closeApiKeyModal() {
   document.getElementById('apiKeyModal').classList.add('hidden');
+  document.getElementById('geminiApiKeyInput').value = '';
+  const temporaryInput = document.getElementById('geminiTemporaryKeyInput');
+  if (temporaryInput) temporaryInput.value = '';
+}
+
+function useInvoiceKeyOnce() {
+  if (window.raytechCanUseTemporaryInvoiceKey?.() !== true) return;
+  const key = document.getElementById('geminiTemporaryKeyInput').value.trim();
+  if (!/^(?:[A-Za-z0-9_-]{15,200}|AQ\.[A-Za-z0-9_-]{15,197})$/.test(key)) {
+    showToast('Informe uma chave Gemini válida para esta captura.', 'error');
+    return;
+  }
+  closeApiKeyModal();
+  openOcrModal({ temporaryKey: key });
 }
 
 function saveApiKey() {
@@ -149,20 +170,31 @@ function updateApiKeyStatusBadge() {
 }
 
 function paintInvoiceMode() {
-  document.getElementById('ocrSimulationNotice')?.classList.toggle('hidden', !invoiceSimulation);
+  const notice = document.getElementById('ocrSimulationNotice');
+  const temporary = invoiceTemporaryKey !== null;
+  if (notice) {
+    notice.classList.toggle('hidden', !invoiceSimulation && !temporary);
+    notice.textContent = invoiceSimulation
+      ? 'Simulação de teste. Nenhum arquivo será enviado ao Gemini.'
+      : 'Chave temporária para uma única captura.';
+  }
   const label = document.getElementById('ocrProcessLabel');
-  if (label) label.textContent = invoiceSimulation ? 'Simular extração' : 'Extrair Gastos com IA';
+  if (label) {
+    label.textContent = invoiceSimulation ? 'Simular extração'
+      : temporary ? 'Extrair com chave temporária' : 'Extrair Gastos com IA';
+  }
 }
 
-function openOcrModal({ simulate = false } = {}) {
-  if(!requireInvoiceAI())return;
-  if (simulate === true) {
+function openOcrModal({ simulate = false, temporaryKey = null } = {}) {
+  if (!requireInvoiceAI()) return;
+  if (simulate || temporaryKey !== null) {
     if (!document.getElementById('ocrSimulationNotice')) {
-      showToast('Atualize o aplicativo para iniciar a captura simulada.', 'error');
+      showToast('Atualize o aplicativo para iniciar a captura de teste.', 'error');
       return;
     }
     clearOcrState();
-    invoiceSimulation = true;
+    invoiceSimulation = simulate === true;
+    invoiceTemporaryKey = invoiceSimulation ? null : temporaryKey;
   }
   paintInvoiceMode();
   document.getElementById('ocrModal').classList.remove('hidden');
@@ -172,6 +204,7 @@ function openOcrModal({ simulate = false } = {}) {
 function closeOcrModal() {
   document.getElementById('ocrModal').classList.add('hidden');
   invoiceSimulation = false;
+  invoiceTemporaryKey = null;
   paintInvoiceMode();
   clearOcrState();
 }
@@ -242,12 +275,18 @@ async function processInvoiceWithGemini() {
 
   const managedCapture = window.raytechInvoiceCapture;
   const simulate = invoiceSimulation;
-  const apiKey = simulate ? '' : getStoredApiKey();
+  const temporary = invoiceTemporaryKey !== null;
+  const apiKey = simulate ? '' : (invoiceTemporaryKey ?? getStoredApiKey());
   const ocrLoading = document.getElementById('ocrLoading');
   const ocrLoadingText = document.getElementById('ocrLoadingText');
   const ocrErrorBox = document.getElementById('ocrErrorBox');
   const processBtn = document.getElementById('ocrProcessBtn');
 
+  if (temporary && (!managedCapture || !apiKey || window.raytechCanUseTemporaryInvoiceKey?.() !== true)) {
+    ocrErrorBox.textContent = 'A chave temporária não está disponível para esta captura. Feche o leitor para iniciar outra.';
+    ocrErrorBox.classList.remove('hidden');
+    return;
+  }
   if (simulate && !managedCapture) {
     ocrErrorBox.textContent = 'O serviço de simulação está indisponível.';
     ocrErrorBox.classList.remove('hidden');
@@ -262,6 +301,7 @@ async function processInvoiceWithGemini() {
   }
 
   invoiceBusy = true;
+  if (temporary) invoiceTemporaryKey = '';
   const generation = invoiceGeneration;
   const controller = new AbortController();
   invoiceAbort = controller;
