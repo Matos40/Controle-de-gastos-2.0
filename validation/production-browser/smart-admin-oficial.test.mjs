@@ -166,6 +166,27 @@ test('leitor oficial aceita PNG e PDF e Smart Admin mostra duas tentativas da IA
   assert.equal(ownerCalls[0].mock, true);
   assert.equal(ownerCalls[0].status, 'succeeded');
   assert.equal(ownerCalls[0].cost.kind, 'unavailable');
+  await operator.evaluate(() => {
+    window.raytechStorage.setItem('gemini_user_api_key', 'original-fixture-key');
+    openApiKeyModal();
+  });
+  const configured = operator.locator('#apiKeyModal');
+  await configured.getByText('Chave para uma única captura', { exact: true }).click();
+  const tempKey = configured.getByLabel('Chave temporária do Gemini', { exact: true });
+  assert.equal(await tempKey.inputValue(), '');
+  await tempKey.fill('AQ.temporary-fixture-key');
+  await configured.getByRole('button', { name: 'Usar nesta captura', exact: true }).click();
+  await operator.getByText('Chave temporária para uma única captura.', { exact: true }).waitFor();
+  await operator.locator('#invoiceFileInput').setInputFiles({
+    name: 'ficticio-uma-captura.pdf', mimeType: 'application/pdf', buffer: samplePdf()
+  });
+  await operator.getByRole('button', { name: 'Extrair com chave temporária', exact: true }).click();
+  await review.getByText('Simulação de IA com lançamentos fictícios para conferência.').waitFor();
+  await review.getByRole('button', { name: 'Cancelar' }).click();
+  await operator.evaluate(() => closeOcrModal());
+  assert.equal(await operator.evaluate(() => window.raytechStorage.getItem('gemini_user_api_key')), 'original-fixture-key');
+  const allOwnerCalls = await store.history('admin-browser', null, 10);
+  assert.equal(allOwnerCalls.length, 2);
   assert.equal(external, 0);
 
 });

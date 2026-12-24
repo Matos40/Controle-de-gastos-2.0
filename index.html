@@ -805,6 +805,15 @@
           <p class="text-[11px] text-slate-500 mt-1">A chave é guardada apenas no armazenamento local do seu próprio navegador (localStorage).</p>
         </div>
 
+        <details id="geminiUseOnce" hidden class="rounded-xl border border-cyan-500/30 p-3 text-sm">
+          <summary class="cursor-pointer text-cyan-200">Chave para uma única captura</summary>
+          <div class="mt-2 space-y-2">
+            <label for="geminiTemporaryKeyInput" class="block text-xs text-slate-300">Chave temporária do Gemini</label>
+            <input type="password" id="geminiTemporaryKeyInput" autocomplete="new-password" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-slate-100">
+            <button type="button" onclick="useInvoiceKeyOnce()" class="px-3 py-2 rounded-lg bg-cyan-800 text-white text-xs font-bold">Usar nesta captura</button>
+          </div>
+        </details>
+
         <div class="flex items-center justify-end gap-3 pt-2">
           <button type="button" onclick="closeApiKeyModal()" class="px-4 py-2 rounded-xl border border-slate-700 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition">
             Cancelar
